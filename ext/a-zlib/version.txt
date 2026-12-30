@@ -1,0 +1,6 @@
+project_homepage: https://zlib.net/
+repo_url: https://github.com/madler/zlib
+revision: v1.4
+commit_sha1: 99623ef7097352da7993ba614161fd6a311e046e
+github_url: https://github.com/madler/zlib
+github_commit_url: https://github.com/madler/zlib/commit/99623ef7097352da7993ba614161fd6a311e046e
