@@ -1,0 +1,79 @@
+name: Build Win7 x86
+
+# Stage 1 baseline: builds the untouched SumatraPDF source as a 32-bit (x86)
+# Release executable that targets Windows 7 (WINVER/_WIN32_WINNT=0x0601,
+# platform toolset v143 -- the last MSVC toolset that supports Windows 7).
+#
+# Output: out/rel32/SumatraPDF.exe (single-exe portable build; the prebuild
+# step packs libsumatrapdf.dll & friends into the exe's embedded archive).
+# The artifact is uploaded as "SumatraPDF-Win7-x86".
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-win7-x86-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-win7-x86:
+    name: SumatraPDF Release|Win32 (Win7 x86)
+    # GitHub-hosted image with VS 2026 MSBuild plus the v143 x86/x64 tools;
+    # the same image upstream SumatraPDF uses for its own Win32 pre-release
+    # build. (v143 ARM64 is not on this image, but we only build x86.)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      # `-rel -32` runs the repo's build driver for Configuration=Release,
+      # Platform=Win32: it stages docs (a no-op without the private website
+      # checkout), then MSBuilds the `SumatraPDF` target of vs2022\SumatraPDF.sln
+      # together with its solution dependencies (PdfFilter, PdfPreview,
+      # sumatrapdf-tool, libsumatrapdf, codec libs) that its prebuild packs
+      # into the embedded archive. No other configuration or platform is built.
+      - name: Build SumatraPDF (Release, Win32)
+        run: bun cmd/build.ts -rel -32
+
+      - name: List build output
+        shell: pwsh
+        run: |
+          Get-ChildItem out/rel32 -File | Sort-Object Length -Descending |
+            Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Verify PE32 x86 Windows 7 header
+        run: python .github/scripts/verify-pe32-win7.py out/rel32/SumatraPDF.exe
+
+      - name: Upload SumatraPDF.exe
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: SumatraPDF-Win7-x86
+          path: out/rel32/SumatraPDF.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "out/rel32/SumatraPDF.exe"
+          if (Test-Path $exe) {
+            $f = Get-Item $exe
+            "### SumatraPDF-Win7-x86`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "- File: ``$($f.Name)```n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "- Size: $($f.Length) bytes ($([math]::Round($f.Length / 1MB, 2)) MiB)`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
