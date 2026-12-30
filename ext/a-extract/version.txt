@@ -1,0 +1,6 @@
+project_homepage: https://github.com/ArtifexSoftware/extract
+repo_url: https://github.com/ArtifexSoftware/extract
+revision: 3f9aa0a4d58d6ad3fc9bba27d7e25b3d0462776a
+commit_sha1: 3f9aa0a4d58d6ad3fc9bba27d7e25b3d0462776a
+github_url: https://github.com/ArtifexSoftware/extract
+github_commit_url: https://github.com/ArtifexSoftware/extract/commit/3f9aa0a4d58d6ad3fc9bba27d7e25b3d0462776a
