@@ -1,0 +1,6 @@
+project_homepage: https://www.libarchive.org/
+repo_url: https://github.com/kjk/libarchive
+revision: 9a5a380f9cbded15121e91aa55425ea587492b16
+commit_sha1: 9a5a380f9cbded15121e91aa55425ea587492b16
+github_url: https://github.com/kjk/libarchive
+github_commit_url: https://github.com/kjk/libarchive/commit/9a5a380f9cbded15121e91aa55425ea587492b16

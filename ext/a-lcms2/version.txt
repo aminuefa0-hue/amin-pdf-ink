@@ -1,0 +1,6 @@
+project_homepage: https://littlecms.com/
+repo_url: https://github.com/ArtifexSoftware/thirdparty-lcms2
+revision: df469cee36b5ffe060ca4cb76d689bde1f1fc9f8
+commit_sha1: df469cee36b5ffe060ca4cb76d689bde1f1fc9f8
+github_url: https://github.com/ArtifexSoftware/thirdparty-lcms2
+github_commit_url: https://github.com/ArtifexSoftware/thirdparty-lcms2/commit/df469cee36b5ffe060ca4cb76d689bde1f1fc9f8
