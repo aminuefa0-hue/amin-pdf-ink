@@ -1,0 +1,50 @@
+css: ignore an invalid color instead of painting it black
+
+mupdf parsed any unknown color name as hex, which gave black. Some LIT
+books have background-color:whi on every paragraph, so their text was
+drawn black on black. Only accept all-hex values of a valid length;
+anything else keeps the initial color, transparent for backgrounds.
+
+diff --git a/source/html/css-apply.c b/source/html/css-apply.c
+index 6b01c42..2fc73c9 100644
+--- a/source/html/css-apply.c
++++ b/source/html/css-apply.c
+@@ -1679,6 +1679,15 @@ hash_color(const char *data, fz_css_color initial)
+ 	return make_color(r, g, b, a);
+ }
+ 
++/* SumatraPDF: an invalid color is ignored, not black: background-color:whi hid the text */
++static int
++is_hex_color(const char *data)
++{
++	size_t n = hexlen(data);
++
++	return data[n] == 0 && (n == 3 || n == 4 || n == 6 || n == 8);
++}
++
+ static fz_css_color
+ color_from_value(fz_css_value *value, fz_css_color initial)
+ {
+@@ -1688,7 +1697,7 @@ color_from_value(fz_css_value *value, fz_css_color initial)
+ 	if (value->type == CSS_HASH)
+ 	{
+ hex_color:
+-		return hash_color(value->data, initial);
++		return is_hex_color(value->data) ? hash_color(value->data, initial) : initial;
+ 	}
+ 
+ 	if (value->type == '(' && !strcmp(value->data, "rgb"))
+@@ -1736,11 +1745,11 @@ fz_css_color_from_string(const char *str, fz_css_color initial)
+ 	const fz_css_color *named;
+ 
+ 	if (*str == '#')
+-		return hash_color(str+1, initial);
++		return is_hex_color(str+1) ? hash_color(str+1, initial) : initial;
+ 	named = lookup_named_color(str);
+ 	if (named)
+ 		return *named;
+-	return hash_color(str, initial);
++	return is_hex_color(str) ? hash_color(str, initial) : initial;
+ }
+ 
+ static fz_css_color
