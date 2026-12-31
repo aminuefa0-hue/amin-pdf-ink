@@ -1011,6 +1011,13 @@ struct Annotations {
     // clicked, in pixels; 0 uses UIFontSize. Not scaled by the display
     // scaling
     int popupFontSize;
+    // color of new ink made with the Freehand Highlighter (Marker) tool.
+    // Independent of InkColor (the Pen). #aarrggbb sets the opacity the
+    // same way as InkColor
+    ParsedColor markerColor;
+    // width of the stroke of new ink made with the Freehand Highlighter
+    // (Marker) tool, in points. Independent of InkBorderWidth (the Pen)
+    int markerBorderWidth;
 };
 
 // reading bar (View menu): a horizontal band on the page to keep your
@@ -1119,6 +1126,11 @@ struct Settings {
     // page box or the Go To Page dialog. With ShowChaptersInEbooks
     // enabled, type the chapter number first.
     bool typePageNumber;
+    // PDF Annotator style single-key tool shortcuts: P Pen, M Marker,
+    // E Eraser, T Free Text, U Select (leave the tool) and N Hand. When
+    // false, P, N, M and U keep their stock SumatraPDF bindings
+    // (previous / next page, cursor position, underline)
+    bool useAnnotatorKeys;
     // if false, lines in documents are drawn one pixel wide, whatever
     // their width, like Acrobat's Line Weights turned off. Only on screen.
     // Toggle with CmdToggleLineWeights

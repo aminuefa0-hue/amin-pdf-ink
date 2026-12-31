@@ -6,7 +6,9 @@
 #include "VirtKeys.h"
 #endif
 #include "Settings.h"
+#include "AppSettings.h"
 #include "Commands.h"
+#include "MouseMode.h"
 #include "ShortcutParse.h"
 #include "Translations.h"
 #include "Accelerators.h"
@@ -785,6 +787,32 @@ static void BuildWinAcceleratorTables(HACCEL* tables, MarkupSelection selection)
 }
 #endif
 
+// PDF Annotator style single-key tool shortcuts (UseAnnotatorKeys, on unless
+// turned off): P Pen, M Marker, E Eraser, T Free Text, U Select (leave the
+// tool, Mouse Mode: Default) and N Hand. Added after custom shortcuts and
+// before the built-in table, so they replace the stock P / N / M / U bindings
+// while the setting is on. Its handlers in AnnotPlacement (.cpp) run again
+// while an annotation tool is active, before these accelerators.
+static void AddAnnotatorKeyAccelerators(AccelTablesBuilder& b) {
+    const struct {
+        u16 vk;
+        int cmd;
+    } kAnnotatorKeys[] = {
+        {'P', CmdCreateAnnotInk},      {'M', CmdInkHighlighter},   {'E', CmdInkEraser},
+        {'T', CmdCreateAnnotFreeText}, {'U', MouseModeCmdId(MouseMode::Default)},
+        {'N', MouseModeCmdId(MouseMode::Hand)},
+    };
+    for (auto& k : kAnnotatorKeys) {
+        if (!k.cmd) {
+            continue;
+        }
+        Accel accel{};
+        accel.sc = KeyShortcut(kVirt, k.vk);
+        accel.cmd = k.cmd;
+        b.Add(accel);
+    }
+}
+
 void CreateSumatraAcceleratorTable() {
     gShortcutLangCode = trans::GetCurrentLangCode;
     ReportIf(gAccels);
@@ -793,13 +821,16 @@ void CreateSumatraAcceleratorTable() {
 
     // an upper bound: Add() appends at most one entry per call, and it's called
     // once per built-in and once per custom shortcut
-    int nMax = dimofi(gBuiltInAccelerators) + dimofi(gPlatformAccelerators) + CountCustomShortcuts();
+    int nMax = dimofi(gBuiltInAccelerators) + dimofi(gPlatformAccelerators) + CountCustomShortcuts() + 8;
 
     AccelTablesBuilder b;
     // accels outlives us in gAccels, so it has to be a real allocation
     b.accels = AllocArray<Accel>(nMax);
 
     AddCustomShortcuts(b);
+    if (gSettings && gSettings->useAnnotatorKeys) {
+        AddAnnotatorKeyAccelerators(b);
+    }
     // add built-in but only if the shortcut doesn't conflict with custom shortcut
     for (Accel accel : gPlatformAccelerators) {
         if (accel.cmd != 0) {

@@ -359,6 +359,8 @@ ParsedColor* AnnotPresetColorSetting(int cmdId) {
         case CmdCreateAnnotPolygon:
             return &a.polygonColor;
         case CmdInkHighlighter:
+            // the Marker (Freehand Highlighter) remembers its own color
+            return &a.markerColor;
         case CmdCreateAnnotInk:
             return &a.inkColor;
         case CmdCreateAnnotStamp:

@@ -25,6 +25,7 @@
 #include "SumatraPDF.h"
 #include "MainWindow.h"
 #include "AnnotPlacement.h"
+#include "AnnotPlacementCommon.h"
 #include "Notifications.h"
 #include "Canvas.h"
 #include "AIChatTypes.h"
@@ -388,8 +389,10 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
 
     bool showPdfAnnotationsToolbar = win->pdfAnnotationsToolbarEnabled && ctx->isPdf && ctx->supportsAnnots;
     SetPdfAnnotationsToolbarVisible(win, showPdfAnnotationsToolbar);
-    // a placement mode (ink, shape, highlighter...) owns the page until it ends
-    bool annotButtonsEnabled = showPdfAnnotationsToolbar && !IsPlacingAnnotation(win);
+    // a placement mode (ink, shape, highlighter...) owns the page until it ends,
+    // but the annotation buttons stay enabled: clicking one switches tools or
+    // opens its color/width drop-down without needing Esc first
+    bool annotButtonsEnabled = showPdfAnnotationsToolbar;
     bool annotVisibilityChanged = false;
     for (int i = 0; i < kPdfAnnotationButtonsCount; i++) {
         const ToolbarButtonInfo& bi = gPdfAnnotationButtons[i];
@@ -1152,11 +1155,6 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
         ev->didHandle = true;
         return;
     }
-    // annotation buttons are disabled while a placement mode is on
-    ToolbarVirt* tbv = win->toolbarVirt;
-    if (tbv && IsPlacingAnnotation(win) && VecContains(tbv->annotationItems, w)) {
-        return;
-    }
     // right-click: the drop-down, not the button's command
     if (ev->button == 1) {
         if (ShowToolbarButtonDropdown(win, cmdId)) {
@@ -1168,6 +1166,20 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
         return;
     }
     if (!w->IsEnabled()) {
+        return;
+    }
+    // a click on the tool that is already active does not restart it: its color
+    // and thickness drop-down opens (and the next click closes it again)
+    if (IsPlacingAnnotation(win) && OrigCommandId(win->annotPlacement.cmdId) == OrigCommandId(cmdId)) {
+        if (IsAnnotColorCmd(cmdId)) {
+            ToolbarVirt* tb = win->toolbarVirt;
+            if (tb && tb->hoverCmdId == cmdId && tb->hoverSticky) {
+                HideToolbarHoverDropdown(win);
+            } else {
+                ShowToolbarButtonDropdown(win, cmdId);
+            }
+        }
+        ev->didHandle = true;
         return;
     }
     if (auto* ib = AsVirtIconButton(w)) {
@@ -1183,6 +1195,7 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
     // save: the hover menu's rows end the session; they no longer apply.
     // an annotation button: picking the tool is done, its colors are in the way
     // Finish any preview before the clicked command changes the view.
+    ToolbarVirt* tbv = win->toolbarVirt;
     if (cmdId == CmdSaveAnnotations || IsAnnotColorCmd(cmdId) || IsConfigureViewButton(cmdId) ||
         (tbv && tbv->viewPopup)) {
         HideToolbarHoverDropdown(win);
@@ -1810,10 +1823,6 @@ static void ToolbarHoverDropdownOnMouseMove(MainWindow* win, const Point* client
     if (w && FindHoverReg(tb, w->id)) {
         cmdId = w->id;
     }
-    // except annotation buttons disabled by a placement mode
-    if (w && IsPlacingAnnotation(win) && VecContains(tb->annotationItems, w)) {
-        cmdId = 0;
-    }
 
     if (tb->hoverCmdId != 0) {
         // one is open: keep it while the mouse is on its button or in it
@@ -2250,6 +2259,12 @@ static int InkThickness() {
     return limitValue(v, kInkThicknessMin, kInkThicknessMax);
 }
 
+// the Marker (Freehand Highlighter) has its own width setting
+static int MarkerThickness() {
+    int v = gSettings ? gSettings->annotations.markerBorderWidth : kInkThicknessMin;
+    return limitValue(v, kInkThicknessMin, kInkThicknessMax);
+}
+
 // What the ink button will lay down: the color in use, drawn as thick as the
 // slider is set to. It follows the slider while it's being dragged.
 struct InkStrokePreview : VirtCtrl {
@@ -2308,6 +2323,8 @@ struct InkThicknessSlider : VirtSlider {
     // where the width goes as it changes. Without one it's the setting the ink
     // button makes its strokes with
     Func1<int> onThickness;
+    // the Marker's own setting rather than the pen's
+    bool isMarker = false;
     // committed by letting go of a drag, so the mouse capture is about to be
     // released; the color popup that holds the mouse takes it back
     bool releasingMouse = false;
@@ -2327,7 +2344,11 @@ struct InkThicknessSlider : VirtSlider {
         if (onThickness.IsValid()) {
             onThickness.Call(value);
         } else if (gSettings) {
-            gSettings->annotations.inkBorderWidth = value;
+            if (isMarker) {
+                gSettings->annotations.markerBorderWidth = value;
+            } else {
+                gSettings->annotations.inkBorderWidth = value;
+            }
         }
     }
     void OnCommitted() {
@@ -2341,13 +2362,14 @@ struct InkThicknessSlider : VirtSlider {
 };
 
 // sliderOut gets the slider, for the caller to record once the colors are in.
-// thickness < 0 starts the slider at Annotations.InkBorderWidth and leaves the
+// thickness < 0 starts the slider at the ink (or Marker) setting and leaves the
 // width there; otherwise it starts there and onThickness gets it
 static ILayout* MakeInkThicknessPanel(MainWindow* win, Color current, int thickness, const Func1<int>& onThickness,
-                                      Str label, int minThickness, InkThicknessSlider** sliderOut) {
+                                      Str label, int minThickness, InkThicknessSlider** sliderOut,
+                                      bool isMarker = false) {
     ToolbarVirt* tb = win->toolbarVirt;
     if (thickness < 0) {
-        thickness = InkThickness();
+        thickness = isMarker ? MarkerThickness() : InkThickness();
     }
     thickness = limitValue(thickness, minThickness, kInkThicknessMax);
 
@@ -2359,6 +2381,7 @@ static ILayout* MakeInkThicknessPanel(MainWindow* win, Color current, int thickn
     slider->minVal = minThickness;
     slider->maxVal = kInkThicknessMax;
     slider->value = thickness;
+    slider->isMarker = isMarker;
     slider->idealDx = DpiScale(kInkSliderDx);
     slider->preview = preview;
     slider->onThickness = onThickness;
@@ -2422,8 +2445,9 @@ static void BuildAnnotColorsHoverMenu(MainWindow* win, ToolbarHoverBuildEvent* e
     EnsureAnnotPresetColor(ev->cmdId, current);
     // ink is the one annotation whose width is a choice too
     InkThicknessSlider* slider = nullptr;
+    bool isMarker = ev->cmdId == CmdInkHighlighter;
     ILayout* extra = (ev->cmdId == CmdCreateAnnotInk || ev->cmdId == CmdInkHighlighter)
-                         ? MakeInkThicknessPanel(win, current, -1, {}, Tr("Thickness"), kInkThicknessMin, &slider)
+                         ? MakeInkThicknessPanel(win, current, -1, {}, Tr("Thickness"), kInkThicknessMin, &slider, isMarker)
                          : nullptr;
     // a note's color fills its icon, behind the note
     Str label = (ev->cmdId == CmdCreateAnnotText) ? Tr("Background Color") : Tr("Color");

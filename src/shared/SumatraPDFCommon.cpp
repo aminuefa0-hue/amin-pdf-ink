@@ -1757,8 +1757,10 @@ void SetAnnotCreateArgs(AnnotCreateArgs& args, CustomCommand* cmd) {
     } else if (typ == AnnotationType::Polygon) {
         col = GetParsedColor(a.polygonColor);
     } else if (typ == AnnotationType::Ink) {
-        col = GetParsedColor(a.inkColor);
-        args.borderWidth = a.inkBorderWidth;
+        // the Marker (InkHighlight) keeps its own color and width from the Pen
+        bool marker = args.inkHighlight;
+        col = GetParsedColor(marker ? a.markerColor : a.inkColor);
+        args.borderWidth = marker ? a.markerBorderWidth : a.inkBorderWidth;
     } else if (typ == AnnotationType::Stamp) {
         col = GetParsedColor(a.stampColor);
     } else if (typ == AnnotationType::Caret) {

@@ -77,6 +77,7 @@
 #include "SplitView.h"
 #include "ComparePdf.h"
 #include "AnnotPlacement.h"
+#include "AnnotPlacementCommon.h"
 #include "AIChatTypes.h"
 #include "WindowTab.h"
 #include "UpdateCheck.h"
@@ -13100,6 +13101,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
 
         case CmdSetMouseMode:
+            // picking Hand / Select leaves an annotation tool cleanly
+            if (win) {
+                EndCurrentPlacement(win);
+            }
             RunSetMouseModeCmd(win, cmd);
             break;
 
@@ -13383,6 +13388,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             PointF ptOnPage;
             PointF lineEndOnPage;
             AnnotCreateArgs args{annotType};
+            if (annotType == AnnotationType::Ink && cmdId == CmdInkHighlighter) {
+                // the Marker: SetAnnotCreateArgs gives it the Marker color and width
+                args.inkHighlight = true;
+            }
             SetAnnotCreateArgs(args, cmd);
             if (isAnnotationPlacementCommit) {
                 if (!AnnotationPlacementFillCreate(win, annotType, pt, pageNoUnderCursor, ptOnPage, lineEndOnPage,

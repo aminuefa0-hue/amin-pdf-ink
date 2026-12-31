@@ -1906,20 +1906,86 @@ bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, flo
         return false;
     }
 
-    bool erased = false;
+    // Split Strokes: the eraser removes the points inside its disk and breaks a
+    // stroke at every segment that crosses the disk, keeping the parts that are
+    // left as strokes of their own (0, 1 or 2+). A dot stroke is erased whole
+    // when hit; a stroke that had 2+ points does not leave a lone-point stub.
     float radiusSq = radius * radius;
-    int end = len(points);
-    for (int i = len(strokeCounts) - 1; i >= 0; i--) {
-        int count = strokeCounts[i];
-        int start = end - count;
-        if (count > 0 && InkStrokeHit(points, start, count, pt, radiusSq)) {
-            VecRemoveAtN(points, start, count);
-            VecRemoveAt(strokeCounts, i);
-            erased = true;
+    // an eraser drag asks on every mouse move, mostly over ink it has already
+    // erased: find out cheaply before building the new lists
+    bool anyHit = false;
+    int scan = 0;
+    for (int count : strokeCounts) {
+        if (count > 0 && InkStrokeHit(points, scan, count, pt, radiusSq)) {
+            anyHit = true;
+            break;
         }
-        end = start;
+        scan += count;
     }
-    return erased;
+    if (!anyHit) {
+        return false;
+    }
+
+    Vec<int> newCounts;
+    Vec<PointF> newPoints;
+    Vec<PointF> piece;
+    bool erased = false;
+
+    auto pointInEraser = [&](PointF p) {
+        float dx = p.x - pt.x;
+        float dy = p.y - pt.y;
+        return (dx * dx) + (dy * dy) <= radiusSq;
+    };
+    auto flushPiece = [&]() {
+        if (len(piece) >= 2) {
+            VecAppend(newCounts, len(piece));
+            for (PointF p : piece) {
+                VecAppend(newPoints, p);
+            }
+        }
+        VecClear(piece);
+    };
+
+    int start = 0;
+    for (int i = 0; i < len(strokeCounts); i++) {
+        int count = strokeCounts[i];
+        int strokeStart = start;
+        start += count;
+        if (count <= 0) {
+            continue;
+        }
+        if (!InkStrokeHit(points, strokeStart, count, pt, radiusSq)) {
+            VecAppend(newCounts, count);
+            for (int k = 0; k < count; k++) {
+                VecAppend(newPoints, points[strokeStart + k]);
+            }
+            continue;
+        }
+        erased = true;
+        if (count == 1) {
+            // a dot stroke that the eraser touched
+            continue;
+        }
+        for (int k = 0; k < count; k++) {
+            PointF p = points[strokeStart + k];
+            if (!pointInEraser(p)) {
+                VecAppend(piece, p);
+            }
+            if (k + 1 < count) {
+                PointF next = points[strokeStart + k + 1];
+                if (PointSegmentDistSq(pt, p, next) <= radiusSq) {
+                    flushPiece();
+                }
+            }
+        }
+        flushPiece();
+    }
+    if (!erased) {
+        return false;
+    }
+    strokeCounts = newCounts;
+    points = newPoints;
+    return true;
 }
 
 InkEraseResult EraseAnnotationInk(Annotation* annot, PointF pt, float radius) {

@@ -467,6 +467,8 @@ static const FieldInfo gAnnotationsFields[] = {
     {offsetof(Annotations, defaultAuthor), SettingType::String, (intptr_t)""},
     {offsetof(Annotations, signatureImage), SettingType::String, 0},
     {offsetof(Annotations, popupFontSize), SettingType::Int, 0},
+    {offsetof(Annotations, markerColor), SettingType::Color, (intptr_t)"#66ffff00"},
+    {offsetof(Annotations, markerBorderWidth), SettingType::Int, 16},
 };
 static const StructInfo gAnnotationsInfo = {
     sizeof(Annotations),
@@ -475,7 +477,8 @@ static const StructInfo gAnnotationsInfo = {
     "HighlightColor\0CommentColor\0UnderlineColor\0SquigglyColor\0StrikeOutColor\0FreeTextColor\0FreeTextBackgroundColo"
     "r\0FreeTextOpacity\0FreeTextSize\0FreeTextBorderWidth\0FreeTextAlignment\0PresetColors\0TextIconColor\0LineColor\0"
     "PolyLineColor\0SquareColor\0CircleColor\0PolygonColor\0InkColor\0InkColors\0InkBorderWidth\0InkGroupDelay\0StampCo"
-    "lor\0CaretColor\0FileAttachmentColor\0TextIconType\0DefaultAuthor\0SignatureImage\0PopupFontSize",
+    "lor\0CaretColor\0FileAttachmentColor\0TextIconType\0DefaultAuthor\0SignatureImage\0PopupFontSize\0MarkerColor\0"
+    "MarkerBorderWidth",
     "color of newly created highlight annotations. Use an #aarrggbb value to set default opacity (00 = transparent, FF "
     "= opaque); #rrggbb is fully opaque\0color of the highlight Add Comment makes. #aarrggbb sets its opacity as in "
     "HighlightColor. If not set, HighlightColor is used\0color of newly created underline annotations. #aarrggbb sets "
@@ -505,9 +508,12 @@ static const StructInfo gAnnotationsInfo = {
     "new annotations. Leave empty to use the current user name or enter (none) to omit the author.\0image (e.g. a "
     "transparent .png of your signature) that Sign with Image stamps on the page. If not set, or the file is missing, "
     "Sign with Image asks for an image\0font size of the card that shows an annotation's text when it is clicked, in "
-    "pixels; 0 uses UIFontSize. Not scaled by the display scaling",
+    "pixels; 0 uses UIFontSize. Not scaled by the display scaling\0color of new ink made with the Freehand Highlighter "
+    "(Marker) tool. Independent of InkColor (the Pen). #aarrggbb sets the opacity the same way as InkColor\0width of "
+    "the stroke of new ink made with the Freehand Highlighter (Marker) tool, in points. Independent of "
+    "InkBorderWidth (the Pen)",
     false};
-static_assert(dimof(gAnnotationsFields) == 29);
+static_assert(dimof(gAnnotationsFields) == 31);
 
 static const FieldInfo gExternalViewerFields[] = {
     {offsetof(ExternalViewer, commandLine), SettingType::String, 0},
@@ -1468,6 +1474,7 @@ static const FieldInfo gSettingsFields[] = {
     {offsetof(Settings, checkForUpdates), SettingType::Bool, true, true},
     {offsetof(Settings, onlineApiKey), SettingType::String, 0, true, true},
     {offsetof(Settings, onlineServer), SettingType::String, 0, true},
+    {offsetof(Settings, useAnnotatorKeys), SettingType::Bool, true},
     {(size_t)-1, SettingType::Comment, 0, true},
     {(size_t)-1, SettingType::Comment, (intptr_t)"Settings below are not recognized by the current version", true},
 };
@@ -1505,7 +1512,7 @@ const StructInfo gSettingsInfo = {
     "tBlockedUI\0\0\0DefaultPasswords\0UiLanguage\0VersionToSkip\0WindowState\0WindowPos\0SearchUIWindowPos\0Annotation"
     "sWindowShowNote\0AnnotationsWindowExpanded\0AnnotationsWindowFollowPage\0AnnotationsWindowNoteLines\0HelpWindowPos"
     "\0AnnotationsWindowPos\0FileStates\0SessionData\0ReopenOnce\0TimeOfLastUpdateCheck\0OpenCountWeek\0PropWinPos\0Che"
-    "ckForUpdates\0OnlineApiKey\0OnlineServer\0\0",
+    "ckForUpdates\0OnlineApiKey\0OnlineServer\0UseAnnotatorKeys\0\0",
     "\0\0Default page layout. With page aspect, the first page of a PDF, XPS, DjVu, PostScript, DVI, CAJ or OFD file "
     "sets the layout and zoom. Landscape uses single page and fit page. Portrait or square uses continuous and fit "
     "width. Saved views take precedence.\0Default zoom for documents. Use fit page, fit width, fit height, fit "
@@ -1741,9 +1748,11 @@ const StructInfo gSettingsInfo = {
     "counts were last adjusted. Each elapsed week halves the counts.\0position of the document properties window\0if "
     "true, check once a day whether an update is available\0API key for SumatraPDF Web. Set from File / Link "
     "SumatraPDF Web. Do not share the settings file.\0an empty value means the public SumatraPDF Web site. The dialog "
-    "does not edit it.\0\0Settings below are not recognized by the current version",
+    "does not edit it.\0PDF Annotator style single-key tool shortcuts: P Pen, M Marker, E Eraser, T Free Text, U "
+    "Select (leave the tool) and N Hand. When false, those keys keep their stock SumatraPDF bindings\0\0Settings "
+    "below are not recognized by the current version",
     false};
-static_assert(dimof(gSettingsFields) == 227);
+static_assert(dimof(gSettingsFields) == 228);
 static const FieldInfo gTheme_1_Fields[] = {
     {offsetof(Theme, name), SettingType::String, (intptr_t)""},
     {offsetof(Theme, textColor), SettingType::Color, (intptr_t)""},

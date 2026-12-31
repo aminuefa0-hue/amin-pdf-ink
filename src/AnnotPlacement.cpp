@@ -35,6 +35,7 @@
 #include "Selection.h"
 #include "SelectTextKeyboard.h"
 #include "Commands.h"
+#include "MouseMode.h"
 #include "Toolbar.h"
 #include "Translations.h"
 #include "SvgIcons.h"
@@ -307,9 +308,61 @@ void StartAnnotationPlacement(MainWindow* win, int cmdId) {
     }
 }
 
+// PDF Annotator style single-key tool switches, on while UseAnnotatorKeys is
+// true: P Pen, M Marker (Freehand Highlighter), E Eraser, T Free Text, U leaves
+// the tool for normal selection (Mouse Mode: Default, where text can be
+// selected, annotations stay clickable and dragging pans) and N leaves the tool
+// for Hand (pan). Switching posts the command, so StartAnnotationPlacement ends
+// the tool that was on. While typing in a text box or a dialog owns the key it
+// is left alone.
+static bool AnnotatorKeySwitch(MainWindow* win, WPARAM key) {
+    if (!win || !gSettings || !gSettings->useAnnotatorKeys) {
+        return false;
+    }
+    int cmdId = 0;
+    switch (key) {
+        case 'P':
+            cmdId = CmdCreateAnnotInk;
+            break;
+        case 'M':
+            cmdId = CmdInkHighlighter;
+            break;
+        case 'E':
+            cmdId = CmdInkEraser;
+            break;
+        case 'T':
+            cmdId = CmdCreateAnnotFreeText;
+            break;
+        case 'U':
+            cmdId = MouseModeCmdId(MouseMode::Default);
+            break;
+        case 'N':
+            cmdId = MouseModeCmdId(MouseMode::Hand);
+            break;
+        default:
+            return false;
+    }
+    if (!cmdId) {
+        return false;
+    }
+    HWND focus = GetFocus();
+    if (focus && focus != win->hwndFrame && focus != win->hwndCanvas) {
+        return false;
+    }
+    // a modal dialog disables its owner window
+    if (!win->hwndFrame || !IsWindowEnabled(win->hwndFrame)) {
+        return false;
+    }
+    HwndPostCommand(win->hwndFrame, cmdId);
+    return true;
+}
+
 bool AnnotationPlacementOnKeyDown(MainWindow* win, WPARAM key) {
     if (!win || IsCtrlPressed() || IsShiftPressed() || IsAltPressed()) {
         return false;
+    }
+    if (AnnotatorKeySwitch(win, key)) {
+        return true;
     }
     if (key == VK_RETURN && IsPlacingInkAnnotation(win)) {
         return FinishInkAnnotationPlacement(win);
@@ -536,15 +589,18 @@ static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     Gdiplus::Graphics gs(hdc);
     gs.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     // the stroke the ink button's drop-down is set to make: its color at its
-    // opacity, as wide as the saved stroke will be at this zoom
-    Color col = GetParsedColor(gSettings->annotations.inkColor, kInkDefaultColor);
+    // opacity, as wide as the saved stroke will be at this zoom. The Marker
+    // (Freehand Highlighter) has its own color and width settings
+    bool marker = OrigCommandId(p.cmdId) == CmdInkHighlighter;
+    auto& inkSettings = gSettings->annotations;
+    Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
     u8 r, g, b;
     UnpackColor(col, r, g, b);
     u8 a = GetAlpha(col);
     // no alpha written out is opaque
     Gdiplus::Color strokeCol(a == 0 ? 255 : a, r, g, b);
     Gdiplus::REAL width = (Gdiplus::REAL)std::max(DpiScale(2), 1);
-    int bw = gSettings->annotations.inkBorderWidth;
+    int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
     if (bw > 0) {
         width = (Gdiplus::REAL)std::max(1.f, (float)bw * PxPerPagePt(dm, pageNo));
     }
