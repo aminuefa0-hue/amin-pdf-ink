@@ -1726,6 +1726,22 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
         return;
     }
 
+    // Hand (N): a left-drag strictly pans the page. It never picks an
+    // annotation or text, never drags/resizes an annotation, never toggles a
+    // form field and never follows a link - those belong to Select.
+    if (GetMouseMode() == MouseMode::Hand) {
+        win->lastInputWasTouch = IsMouseMessageFromTouch();
+        win->touchDownPos = pt;
+        win->touchDownTime = (DWORD)GetMessageTime();
+        win->linkOnLastButtonDown = nullptr;
+        win->textDragPending = false;
+        win->imageDragPending = false;
+        win->dragStartPending = true;
+        win->dragStart = pt;
+        StartMouseDrag(win, x, y);
+        return;
+    }
+
     // Edit PDF with an annotation selected: a press anywhere but on that
     // annotation or its resize handles only deselects it
     Annotation* locked = AnnotationLockingMouse(win);
@@ -1763,6 +1779,20 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
             ResetTouchLongPress(win);
             SetTimer(win->hwndCanvas, kTouchLongPressTimerID, kTouchLongPressMs, nullptr);
         }
+    }
+
+    // Hand (N): a left-drag strictly pans the page. It never picks an
+    // annotation or text, never drags/resizes an annotation, never toggles a
+    // form field and never follows a link - those belong to Select.
+    if (GetMouseMode() == MouseMode::Hand) {
+        win->lastInputWasTouch = IsMouseMessageFromTouch();
+        win->linkOnLastButtonDown = nullptr;
+        win->textDragPending = false;
+        win->imageDragPending = false;
+        win->dragStartPending = true;
+        win->dragStart = pt;
+        StartMouseDrag(win, x, y);
+        return;
     }
 
     // grabbing a touch selection handle drags that end of the selection rather
@@ -1968,11 +1998,13 @@ static void OnMouseLeftButtonDown(MainWindow* win, int x, int y, WPARAM key) {
         return;
     }
     // select: where there's no text, a drag selects instead of panning (#6444).
-    // hand: a drag pans over text too
+    // hand: a drag pans over text too. Select and Hand are a strict split: in
+    // Select even Shift+drag selects, it never turns into a page pan.
     bool panOffText = mouseMode != MouseMode::Select;
     bool panAll = mouseMode == MouseMode::Hand;
+    bool selectNeverPans = mouseMode == MouseMode::Select;
     bool startDrag = resizeHandle != ResizeHandle::None || isMoveableAnnot || !canCopy || isTouch ||
-                     (isShift || panAll || (!isOverText && panOffText)) && !isCtrl;
+                     (!selectNeverPans && (isShift || panAll || (!isOverText && panOffText))) && !isCtrl;
     if (startDrag) {
         StartMouseDrag(win, x, y);
     } else {
@@ -3166,9 +3198,10 @@ NO_INLINE static void PaintCurrentEditAnnotationMark(WindowTab* tab, HDC hdc, Di
 // flipped is painted as usual into a bitmap, then copied in mirrored. What is
 // already there (the page background, for transparent pages) goes into the
 // bitmap first, so compositing sees it
-static int PaintPageBitmap(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* outOfDateCue) {
+static int PaintPageBitmap(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* outOfDateCue,
+                           int* outMinInkGen) {
     if (!dm->GetMirror() || bounds.IsEmpty()) {
-        return gRenderCache->Paint(hdc, bounds, dm, pageNo, pi, outOfDateCue);
+        return gRenderCache->Paint(hdc, bounds, dm, pageNo, pi, outOfDateCue, outMinInkGen);
     }
     Rect page = pi->pageOnScreen;
     Rect src = bounds;
@@ -3179,12 +3212,12 @@ static int PaintPageBitmap(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, P
     if (!memDC || !bmp) {
         DeleteObject(bmp);
         DeleteDC(memDC);
-        return gRenderCache->Paint(hdc, bounds, dm, pageNo, pi, outOfDateCue);
+        return gRenderCache->Paint(hdc, bounds, dm, pageNo, pi, outOfDateCue, outMinInkGen);
     }
     HGDIOBJ prevBmp = SelectObject(memDC, bmp);
     StretchBlt(memDC, src.dx - 1, 0, -src.dx, src.dy, hdc, bounds.x, bounds.y, bounds.dx, bounds.dy, SRCCOPY);
     SetViewportOrgEx(memDC, -src.x, -src.y, nullptr);
-    int res = gRenderCache->Paint(memDC, src, dm, pageNo, pi, outOfDateCue);
+    int res = gRenderCache->Paint(memDC, src, dm, pageNo, pi, outOfDateCue, outMinInkGen);
     SetViewportOrgEx(memDC, 0, 0, nullptr);
     StretchBlt(hdc, bounds.x + bounds.dx - 1, bounds.y, -bounds.dx, bounds.dy, memDC, 0, 0, src.dx, src.dy, SRCCOPY);
     SelectObject(memDC, prevBmp);
@@ -3396,11 +3429,20 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea, DisplayModel* pr
         }
 
         bool renderOutOfDateCue = false;
-        int renderDelay = PaintPageBitmap(hdc, bounds, dm, pageNo, pi, &renderOutOfDateCue);
-        if (renderDelay == 0 && !renderOutOfDateCue) {
-            // the bitmap on screen was rendered after the last edit: it has the
-            // just-committed ink in it, so the pending overlay copy can go
-            AnnotationPlacementPendingInkRendered(win, dm, pageNo);
+        // lowest ink commit generation of the page bitmaps painted here; a
+        // pending pen-up stroke is cleared only by a bitmap that started its
+        // render at or after the stroke's commit (see AnnotationPlacementInkCommitted)
+        int paintedGen = INT_MAX;
+        int renderDelay = PaintPageBitmap(hdc, bounds, dm, pageNo, pi, &renderOutOfDateCue, &paintedGen);
+        if (renderDelay == 0 && !renderOutOfDateCue && paintedGen != INT_MAX) {
+            bool allCleared = AnnotationPlacementPendingInkRendered(win, dm, pageNo, paintedGen);
+            if (!allCleared && curTab) {
+                // The bitmap on screen was rendered before this stroke's commit
+                // (e.g. a render that finished just after the invalidation):
+                // keep the overlay copy and re-render the page right away so a
+                // bitmap that contains the stroke replaces it.
+                RerenderTabPage(curTab, pageNo);
+            }
         }
         if (renderDelay == 0) {
             shouldPaint = true;
@@ -3835,6 +3877,17 @@ static LRESULT OnSetCursorMouseNone(MainWindow* win, HWND hwnd) {
     }
     if (GetNotificationForGroup(win, kNotifCursorPos)) {
         SetCursorCached(IDC_CROSS);
+        return TRUE;
+    }
+
+    // Hand mode always shows the open hand, whatever lies under the pointer
+    if (win->mouseAction == MouseAction::None && GetMouseMode() == MouseMode::Hand) {
+        if (HCURSOR cur = GetOpenHandCursor()) {
+            SetCursor(cur);
+        } else {
+            SetCursorCached(IDC_HAND);
+        }
+        win->DeleteToolTip();
         return TRUE;
     }
 

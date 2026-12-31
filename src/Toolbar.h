@@ -173,6 +173,12 @@ struct ToolbarVirt {
     ILayout* toolPropsEraserRow = nullptr;
     ILayout* toolPropsRoot = nullptr; // vertical rail: the tree to re-measure
     bool toolPropsShown = false;
+    // the tool (0 Select/Hand, 1 Pen, 2 Marker, 3 Eraser) the strip was last
+    // laid out for; a change of tool always relayouts, even when both tools
+    // show a strip, so two rows never overlap
+    int toolPropsTool = -1;
+    // Eraser second click hides its quick properties until the tool changes
+    bool toolPropsUserHidden = false;
     // the strip's buttons (for hit-testing from the toolbar's point lookup)
     Vec<VirtCtrl*> toolPropBtns;
     // the six Favorites buttons (Ctrl+F1..F6)

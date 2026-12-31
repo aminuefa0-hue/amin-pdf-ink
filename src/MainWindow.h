@@ -231,6 +231,9 @@ struct AnnotPlacement {
     // the InkShapeKind it snapped to (0: still freehand), in page coordinates
     int inkShape = 0;
     Vec<PointF> inkShapePoints;
+    // Pen + Shift: the stroke being drawn is a straight line from its first
+    // point to the pointer (see SetInkShiftLineEnd)
+    bool inkShiftLine = false;
 
     void Reset();
 };

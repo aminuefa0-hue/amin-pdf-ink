@@ -647,6 +647,7 @@ void RenderCache::Add(PageRenderRequest& req, Pixmap* bmp) {
     auto* entry = new BitmapCacheEntry(req.dm, req.pageNo, req.rotation, req.zoom, req.tile, bmp);
     entry->loc = req.loc;
     entry->darkModeEpoch = req.darkModeEpoch;
+    entry->inkCommitGen = req.inkCommitGen;
     if (!VecAppend(cache, entry)) {
         delete entry;
         return;
@@ -1570,6 +1571,10 @@ static bool RenderCacheRunOne(RenderCache* cache, int threadIdx, PageRenderReque
     MaskFpExceptions();
 #endif
     auto timeStart = TimeGet();
+    // sampled before the page is rendered: this bitmap includes every ink
+    // commit up to now and none after it (a commit bumps inkCommitGen only
+    // once its annotation is already in the engine)
+    req.inkCommitGen = cache->InkCommitGen();
     Pixmap* bmp = engine->RenderPage(args);
     if (RenderWasDropped(cache, req)) {
         // aborted or colors changed mid-render - discard result
@@ -1688,7 +1693,7 @@ int RenderCache::PaintTile(
     HDC hdc,
 #endif
     Rect bounds, DisplayModel* dm, int pageNo, TilePosition tile, Rect tileOnScreen, bool renderMissing,
-    bool* renderOutOfDateCue, bool* renderedReplacement) {
+    bool* renderOutOfDateCue, bool* renderedReplacement, int* outMinInkGen) {
     float zoom = dm->GetRenderZoom(pageNo);
     BitmapCacheEntry* entry = Find(dm, pageNo, dm->PageRotation(pageNo), zoom, &tile);
     int renderDelay = 0;
@@ -1764,6 +1769,9 @@ int RenderCache::PaintTile(
     }
 #endif
 
+    if (outMinInkGen && entry->inkCommitGen < *outMinInkGen) {
+        *outMinInkGen = entry->inkCommitGen;
+    }
     if (entry->outOfDate) {
         if (renderOutOfDateCue) {
             *renderOutOfDateCue = true;
@@ -1794,7 +1802,7 @@ int RenderCache::Paint(
 #else
     HDC hdc,
 #endif
-    Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue) {
+    Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue, int* outMinInkGen) {
     ReportIf(!pi->isShown || 0.0 == pi->visibleRatio);
 
     if (!dm->ShouldCacheRendering(pageNo)) {
@@ -1827,6 +1835,13 @@ int RenderCache::Paint(
 
         bool success = bmp && BlitPixmap(bmp, hdc, bounds);
         FreePixmap(bmp);
+        // rendered right now from the engine: it has every commit made so far
+        if (success && outMinInkGen) {
+            int cur = InkCommitGen();
+            if (cur < *outMinInkGen) {
+                *outMinInkGen = cur;
+            }
+        }
         return success ? 0 : kRenderDelayFailed;
 #endif
     }
@@ -1869,10 +1884,10 @@ int RenderCache::Paint(
         bool isTargetRes = tile.res == targetRes;
 #if defined(SUMATRA_NG)
         int renderDelay = PaintTile(ctx, isect, dm, pageNo, tile, tileOnScreen, isTargetRes, renderOutOfDateCue,
-                                    isTargetRes ? &neededScaling : nullptr);
+                                    isTargetRes ? &neededScaling : nullptr, outMinInkGen);
 #else
         int renderDelay = PaintTile(hdc, isect, dm, pageNo, tile, tileOnScreen, isTargetRes, renderOutOfDateCue,
-                                    isTargetRes ? &neededScaling : nullptr);
+                                    isTargetRes ? &neededScaling : nullptr, outMinInkGen);
 #endif
         if (!(isTargetRes && 0 == renderDelay) && tile.res < maxRes) {
             VecAppend(queue, TilePosition(tile.res + 1, tile.row * 2, tile.col * 2));

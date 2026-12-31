@@ -606,7 +606,7 @@ static PointF CvtToScreenF(DisplayModel* dm, int pageNo, PointF pt) {
 // The pen a stroke is drawn with: the color at its opacity and as wide as the
 // saved stroke will be at this zoom. The Marker (Freehand Highlighter) has its
 // own color and width settings.
-static Gdiplus::Pen* NewInkPenEx(float pxPerPt, Color col, int bw, Gdiplus::Color& strokeColOut) {
+static Gdiplus::Pen* NewInkPenEx(float pxPerPt, Color col, int bw, bool marker, Gdiplus::Color& strokeColOut) {
     u8 r, g, b;
     UnpackColor(col, r, g, b);
     u8 a = GetAlpha(col);
@@ -618,11 +618,20 @@ static Gdiplus::Pen* NewInkPenEx(float pxPerPt, Color col, int bw, Gdiplus::Colo
         width = (Gdiplus::REAL)std::max(1.f, (float)bw * pxPerPt);
     }
     auto* pen = new Gdiplus::Pen(strokeCol, width);
-    pen->SetStartCap(Gdiplus::LineCapRound);
-    pen->SetEndCap(Gdiplus::LineCapRound);
-    // one polyline per stroke: DrawLine per segment stacks round-cap alpha at
-    // every vertex, so a 40% highlighter looks closer to solid while dragging
-    pen->SetLineJoin(Gdiplus::LineJoinRound);
+    if (marker) {
+        // Marker (Freehand Highlighter): a chisel-tip marker has flat, square
+        // ends and beveled corners - not the fat round bubbles a round cap
+        // leaves on a translucent stroke.
+        pen->SetStartCap(Gdiplus::LineCapSquare);
+        pen->SetEndCap(Gdiplus::LineCapSquare);
+        pen->SetLineJoin(Gdiplus::LineJoinBevel);
+    } else {
+        pen->SetStartCap(Gdiplus::LineCapRound);
+        pen->SetEndCap(Gdiplus::LineCapRound);
+        // one polyline per stroke: DrawLine per segment stacks round-cap alpha at
+        // every vertex, so a 40% highlighter looks closer to solid while dragging
+        pen->SetLineJoin(Gdiplus::LineJoinRound);
+    }
     return pen;
 }
 
@@ -630,7 +639,7 @@ static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplu
     auto& inkSettings = gSettings->annotations;
     Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
     int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
-    return NewInkPenEx(PxPerPagePt(dm, pageNo), col, bw, strokeColOut);
+    return NewInkPenEx(PxPerPagePt(dm, pageNo), col, bw, marker, strokeColOut);
 }
 
 // page-space ink strokes, screen-polylines per strokeCounts entry. Points are
@@ -658,7 +667,13 @@ static void PaintInkStrokes(Gdiplus::Graphics& gs, DisplayModel* dm, int pageNo,
         if (nPts == 1) {
             Gdiplus::REAL d = std::max(penWidth, 1.f);
             Gdiplus::SolidBrush brush(dotCol);
-            gs.FillEllipse(&brush, pts[0].X - (d / 2.f), pts[0].Y - (d / 2.f), d, d);
+            bool chisel = pen && pen->GetStartCap() == Gdiplus::LineCapSquare;
+            if (chisel) {
+                // a tapped Marker leaves a square dab, like its flat tip
+                gs.FillRectangle(&brush, pts[0].X - (d / 2.f), pts[0].Y - (d / 2.f), d, d);
+            } else {
+                gs.FillEllipse(&brush, pts[0].X - (d / 2.f), pts[0].Y - (d / 2.f), d, d);
+            }
             continue;
         }
         gs.DrawLines(pen, pts, nPts);
@@ -691,7 +706,7 @@ static void PaintPendingInk(MainWindow* win, HDC hdc, DisplayModel* dm) {
             continue;
         }
         Gdiplus::Color dotCol;
-        Gdiplus::Pen* pen = NewInkPenEx(PxPerPagePt(dm, pageNo), strokeColor, borderWidth, dotCol);
+        Gdiplus::Pen* pen = NewInkPenEx(PxPerPagePt(dm, pageNo), strokeColor, borderWidth, highlight, dotCol);
         PaintInkStrokes(gs, dm, pageNo, pen, dotCol, points, strokeCounts);
         delete pen;
     }

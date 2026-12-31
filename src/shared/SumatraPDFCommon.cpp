@@ -2111,7 +2111,12 @@ PageCursor GetPageCursor(DisplayModel* dm, Point pt, int pageNo) {
     if (!dm->ValidPageNo(pageNo)) {
         return PageCursor::Arrow;
     }
-    if (mode == MouseMode::Select || (mode == MouseMode::Default && dm->IsOverText(pt))) {
+    if (mode == MouseMode::Select) {
+        // Select: I-beam over text, arrow everywhere else (it selects and hits
+        // links; it never pans, so no hand cursor on the page)
+        return dm->IsOverText(pt) ? PageCursor::Text : PageCursor::Arrow;
+    }
+    if (mode == MouseMode::Default && dm->IsOverText(pt)) {
         return PageCursor::Text;
     }
     return CanPanPage(dm) ? PageCursor::OpenHand : PageCursor::Arrow;

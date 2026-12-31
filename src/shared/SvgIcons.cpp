@@ -146,12 +146,15 @@ const char* gIconZoomOut =
   <line x1="21" y1="21" x2="15" y2="15" />
 </svg>)";
 
-// https://github.com/tabler/tabler-icons/blob/main/icons/outline/device-floppy.svg
+// classic blue floppy disk (PDF Annotator style full-color tool icon)
 const char* gIconSave =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M18 20h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h9l5 5v9a2 2 0 0 1 -2 2" />
-  <circle cx="12" cy="13" r="2" />
-  <polyline points="4 8 10 8 10 4" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M5.5 3 H15.5 L20.5 8 V19 A1.5 1.5 0 0 1 19 20.5 H5.5 A1.5 1.5 0 0 1 4 19 V4.5 A1.5 1.5 0 0 1 5.5 3 Z" fill="#2E6FB8" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round" />
+  <path d="M5.5 3 H15.5 L20.5 8 V19 A1.5 1.5 0 0 1 19 20.5 H5.5 A1.5 1.5 0 0 1 4 19 V4.5 A1.5 1.5 0 0 1 5.5 3 Z" fill="none" stroke="#123C69" stroke-width="1.2" stroke-linejoin="round" />
+  <rect x="7.5" y="3.6" width="8" height="5.2" rx="0.6" fill="#F2F7FC" stroke="#123C69" stroke-width="0.9" />
+  <rect x="12.4" y="4.5" width="2.2" height="3.4" fill="#8FA6BF" stroke="none" />
+  <rect x="7" y="12.4" width="10" height="8" rx="0.8" fill="#FFFFFF" stroke="#123C69" stroke-width="1.0" />
+  <path d="M8.4 15 H15.6 M8.4 17.4 H13.6" stroke="#2E6FB8" stroke-width="0.9" stroke-linecap="round" />
 </svg>)";
 
 // https://github.com/tabler/tabler-icons/blob/main/icons/outline/file-plus.svg
@@ -237,18 +240,21 @@ const char* gIconNavigateForward =
   <path d="M19 10h-11a4 4 0 1 0 0 8h1" />
 </svg>)";
 
-// undo / redo: like tabler arrow-back-up / arrow-forward-up, but with a wider
-// loop and a longer tail so they don't read as the toolbar's Back / Forward
+// undo / redo: bold curved blue arrows with filled heads
 const char* gIconUndo =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M9 13l-5 -4l5 -4" />
-  <path d="M4 9h10a5 5 0 0 1 0 10h-6" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M9.5 14 L3.5 9 L9.5 4" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M4.5 9 H13.5 A5.2 5.2 0 0 1 13.5 19.4 H8" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" />
+  <path d="M9.5 14 L3.5 9 L9.5 4" fill="none" stroke="#1F6FB2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M4.5 9 H13.5 A5.2 5.2 0 0 1 13.5 19.4 H8" fill="none" stroke="#2E86DE" stroke-width="2.4" stroke-linecap="round" />
 </svg>)";
 
 const char* gIconRedo =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M15 13l5 -4l-5 -4" />
-  <path d="M20 9h-10a5 5 0 0 0 0 10h6" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M14.5 14 L20.5 9 L14.5 4" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M19.5 9 H10.5 A5.2 5.2 0 0 0 10.5 19.4 H16" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" />
+  <path d="M14.5 14 L20.5 9 L14.5 4" fill="none" stroke="#1F6FB2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M19.5 9 H10.5 A5.2 5.2 0 0 0 10.5 19.4 H16" fill="none" stroke="#2E86DE" stroke-width="2.4" stroke-linecap="round" />
 </svg>)";
 
 // https://github.com/tabler/tabler-icons/blob/main/icons/outline/message-chatbot.svg
@@ -485,12 +491,12 @@ const char* gIconAnnotStrikeOut =
   <path d="M4 12h16" />
 </svg>)";
 
+// Note: a classic yellow sticky note with a folded corner and text lines
 const char* gIconAnnotText =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M5 4h14v12l-4 4h-10z" />
-  <path d="M15 20v-4h4" />
-  <path d="M8 8h8" />
-  <path d="M8 12h6" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M4 4 H20 V14.5 L14.5 20 H4 Z" fill="#FFD84D" stroke="#8A6400" stroke-width="1.4" stroke-linejoin="round" />
+  <path d="M14.5 20 V14.5 H20 Z" fill="#E3A800" stroke="#8A6400" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M7.3 8.6 H16.7 M7.3 12.2 H13.2" stroke="#7A5B00" stroke-width="1.3" stroke-linecap="round" />
 </svg>)";
 
 // https://github.com/tabler/tabler-icons/blob/main/icons/outline/message.svg
@@ -502,29 +508,35 @@ const char* gIconAnnotComment =
   <path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12z" />
 </svg>)";
 
+// Text: a bold navy T
 const char* gIconAnnotFreeText =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M5 8v-3h14v3" />
-  <path d="M5 16v3h14v-3" />
-  <path d="M9 9h6" />
-  <path d="M12 9v7" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M4 4.5 H20 V8.2 H14.5 V19.5 H9.5 V8.2 H4 Z" fill="#1F4E79" stroke="#FFFFFF" stroke-width="2.0" stroke-linejoin="round" />
+  <path d="M4 4.5 H20 V8.2 H14.5 V19.5 H9.5 V8.2 H4 Z" fill="none" stroke="#123654" stroke-width="0.9" stroke-linejoin="round" />
+  <path d="M11.3 9.6 V18.4" stroke="#7FA8D9" stroke-width="1.0" stroke-linecap="round" />
 </svg>)";
 
+// Line / Rect / Circle: crisp colored geometry icons
 const char* gIconAnnotLine =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M5 19l14 -14" />
-  <circle cx="5" cy="19" r="1.5" />
-  <circle cx="19" cy="5" r="1.5" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <line x1="5.5" y1="18.5" x2="18.5" y2="5.5" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" />
+  <line x1="5.5" y1="18.5" x2="18.5" y2="5.5" stroke="#1F6FB2" stroke-width="2.2" stroke-linecap="round" />
+  <circle cx="5.5" cy="18.5" r="2.7" fill="#E05A4E" stroke="#FFFFFF" stroke-width="1.2" />
+  <circle cx="18.5" cy="5.5" r="2.7" fill="#F2A03D" stroke="#FFFFFF" stroke-width="1.2" />
 </svg>)";
 
 const char* gIconAnnotSquare =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <rect x="4" y="4" width="16" height="16" rx="1" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <rect x="4" y="4.5" width="16" height="15" rx="1.6" fill="#D7E8FA" stroke="#FFFFFF" stroke-width="3.2" />
+  <rect x="4" y="4.5" width="16" height="15" rx="1.6" fill="none" stroke="#1F4E79" stroke-width="1.8" />
+  <circle cx="4" cy="4.5" r="2.0" fill="#F2A03D" stroke="#FFFFFF" stroke-width="0.9" />
 </svg>)";
 
 const char* gIconAnnotCircle =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="12" cy="12" r="8" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="8.2" fill="#D7E8FA" stroke="#FFFFFF" stroke-width="3.2" />
+  <circle cx="12" cy="12" r="8.2" fill="none" stroke="#1F4E79" stroke-width="1.8" />
+  <circle cx="12" cy="12" r="4.4" fill="none" stroke="#7FA8D9" stroke-width="1.1" />
 </svg>)";
 
 const char* gIconAnnotPolygon =
@@ -546,12 +558,24 @@ const char* gIconAnnotPolyLine =
   <circle cx="20" cy="6" r="1.2" />
 </svg>)";
 
+// Marker: angled neon highlighter body (yellow/amber) with a chisel tip
 const char* gIconInkMarker =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7 11 17H6v-5L16 2zM6 14l-3 3v1h4l2-2M3 22h18"/></svg>)";
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M15 2 L20 7 L11 16 L6 11 Z" fill="#F5B400" stroke="#7A5200" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M15.8 3.4 L18.6 6.2" stroke="#FFE066" stroke-width="1.2" stroke-linecap="round" />
+  <path d="M6 11 L11 16 L7.4 19.6 L3.4 15.6 Z" fill="#FFE45C" stroke="#7A5200" stroke-width="1.1" stroke-linejoin="round" />
+  <path d="M4.2 21.2 H19.8" stroke="#FFD84D" stroke-width="2.2" stroke-linecap="round" />
+</svg>)";
+// Pen: angled blue/slate barrel with a shiny silver ferrule and dark nib
 const char* gIconAnnotInk =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 17c4 -8 5 -11 7 -11c3 0 -2 10 0 10c1.5 0 3 -6 4.5 -6c2.5 0 -1 6 1 6c1 0 2 -2 3.5 -3" />
-  <path d="M4 20h16" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M16.7 2.2 L20.3 5.8 L12.3 13.8 L8.7 10.2 Z" fill="#3B6FB6" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round" />
+  <path d="M16.7 2.2 L20.3 5.8 L12.3 13.8 L8.7 10.2 Z" fill="#3B6FB6" stroke="#16365C" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M15.4 4.4 L17.9 6.9" stroke="#9CC3F0" stroke-width="1.0" stroke-linecap="round" />
+  <path d="M8.7 10.2 L12.3 13.8 L9.8 16.3 L6.2 12.7 Z" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0" stroke-linejoin="round" />
+  <path d="M8.7 10.2 L12.3 13.8 L9.8 16.3 L6.2 12.7 Z" fill="#CBD5E1" stroke="#5B6B7C" stroke-width="1.1" stroke-linejoin="round" />
+  <path d="M6.2 12.7 L9.8 16.3 L4.5 19.4 Z" fill="#1F3A5F" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" />
+  <path d="M6.2 12.7 L9.8 16.3 L4.5 19.4 Z" fill="#1F3A5F" stroke="#16365C" stroke-width="0.9" stroke-linejoin="round" />
 </svg>)";
 
 const char* gIconAnnotRedact =
@@ -585,12 +609,15 @@ const char* gIconAnnotFileAttachment =
   <path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5" />
 </svg>)";
 
-// the eraser's circle over a wavy stroke
+// Eraser: classic two-tone pink + blue block eraser with a bevel highlight
 const char* gIconInkEraser =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round">
-  <circle cx="15" cy="9" r="6" />
-  <path d="M13 7l4 4m0 -4l-4 4" />
-  <path d="M3 19c1.500 -3 3.500 -3 5 0s3.500 3 5 0s3.500 -3 5 0" />
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M3.5 10.5 L3.5 15.5 A1.5 1.5 0 0 0 5 17 L10.5 17 L10.5 9.5 L4.5 9.5 A1 1 0 0 0 3.5 10.5 Z" fill="#F27D95" stroke="#FFFFFF" stroke-width="2.4" stroke-linejoin="round" />
+  <path d="M10.5 9.5 L19 9.5 A1.5 1.5 0 0 1 20.5 11 L20.5 15.5 A1.5 1.5 0 0 1 19 17 L10.5 17 Z" fill="#4A90D9" stroke="#FFFFFF" stroke-width="2.4" stroke-linejoin="round" />
+  <path d="M3.5 10.5 L3.5 15.5 A1.5 1.5 0 0 0 5 17 L10.5 17 L10.5 9.5 L4.5 9.5 A1 1 0 0 0 3.5 10.5 Z" fill="#F27D95" stroke="#7E2F40" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M10.5 9.5 L19 9.5 A1.5 1.5 0 0 1 20.5 11 L20.5 15.5 A1.5 1.5 0 0 1 19 17 L10.5 17 Z" fill="#4A90D9" stroke="#1F4E79" stroke-width="1.2" stroke-linejoin="round" />
+  <path d="M4.8 11.2 H19.2" stroke="#FFFFFF" stroke-width="1.0" stroke-linecap="round" />
+  <path d="M10.5 10.2 V16.4" stroke="#FFFFFF" stroke-width="0.9" stroke-linecap="round" />
 </svg>)";
 
 // revision cloud borders: a rectangle scalloped small and large

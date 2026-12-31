@@ -68,8 +68,17 @@ bool AppendInkPoint(MainWindow* win, DisplayModel* dm, Point pt);
 // finishes painting the page again (a visible flash on a slow CPU).
 void AnnotationPlacementKeepInkVisible(MainWindow* win);
 // the page was just painted from a fresh (not out-of-date) bitmap: the
-// annotations are in it, so the pending overlay strokes for it can go
-void AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo);
+// annotations are in it, so the pending overlay strokes for it can go. Only a
+// stroke whose commit generation is at or below paintedGen (the lowest
+// inkCommitGen of the page bitmaps painted in this frame) is dropped: a bitmap
+// rendered before the stroke was committed must never clear it. Returns true
+// when no pending stroke is left for this page.
+bool AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo, int paintedGen);
+// a placement-committed ink annotation has reached the engine (called right
+// before RerenderTabPage): bumps the render cache's ink generation and stamps
+// the newest unassigned pending stroke with it so only a bitmap rendered after
+// this point can clear its overlay copy
+void AnnotationPlacementInkCommitted(MainWindow* win, DisplayModel* dm, int pageNo);
 int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm);
 bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx, int& pageNo, bool& highlight,
                                      Vec<PointF>& points, Vec<int>& strokeCounts, Color& color, int& borderWidth);

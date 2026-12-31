@@ -13586,6 +13586,12 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
     if (isAnnotationPlacementCommit && lastCreatedAnnot) {
         int anPageNo = PageNo(lastCreatedAnnot);
         if (anPageNo > 0 && tab && tab->AsFixed()) {
+            if (lastCreatedAnnot->type == AnnotationType::Ink) {
+                // the stroke is in the engine now: stamp it with a new render
+                // generation before the page is invalidated, so only a bitmap
+                // rendered after this commit can clear its pending overlay
+                AnnotationPlacementInkCommitted(win, tab->AsFixed(), anPageNo);
+            }
             RerenderTabPage(tab, anPageNo);
             if (win->hwndSplit && HwndIsVisible(win->hwndSplit)) {
                 HwndInvalidate(win->hwndSplit);

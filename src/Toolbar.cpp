@@ -143,10 +143,12 @@ struct ToolbarPageTotal : VirtText {
 constexpr Color kToolAccentColor = MkRgb(0x2E, 0x59, 0x87);
 constexpr Color kToolAccentIconColor = MkRgb(0xff, 0xff, 0xff);
 
+// Select: crisp white cursor arrow with a dark blue outline
 static const char* kIconToolSelect =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 17.56a1.2 1.2 0 0 0 2.23 .31l2.09 -3.09l4.91 4.9a1.07 1.07 0 0 0 1.51 0l1.05 -1.05a1.07 1.07 0 0 0 0 -1.51l-4.91 -4.9l3.12 -2.09a1.2 1.2 0 0 0 -.31 -2.23l-13.58 -3.9l3.9 13.56z"/></svg>)";
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M6.5 3 L6.5 19.2 L10.6 15.3 L13.2 20.8 L15.7 19.6 L13.1 14.3 L18.4 13.9 Z" fill="#FFFFFF" stroke="#1F4E79" stroke-width="1.8" stroke-linejoin="round"/></svg>)";
+// Hand / Pan: warm peach open palm with a dark outline
 static const char* kIconToolHand =
-    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13v-7.5a1.5 1.5 0 0 1 3 0v6.5"/><path d="M11 11.5v-2a1.5 1.5 0 0 1 3 0v2.5"/><path d="M14 10.5a1.5 1.5 0 0 1 3 0v1.5"/><path d="M17 11.5a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1 -6 6h-2a6 6 0 0 1 -5 -2.7c-.3 -.5 -1.4 -2.4 -3.3 -5.7a1.5 1.5 0 0 1 .5 -2.02a1.87 1.87 0 0 1 2.28 .28l1.52 1.52"/></svg>)";
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M7.5 13.2 L7.5 6.4 A1.4 1.4 0 0 1 10.3 6.4 L10.3 11.2 L10.3 4.4 A1.4 1.4 0 0 1 13.1 4.4 L13.1 11.2 L13.1 5.4 A1.4 1.4 0 0 1 15.9 5.4 L15.9 11.6 L15.9 7.6 A1.4 1.4 0 0 1 18.7 7.6 L18.7 14.8 C18.7 18.3 16.1 20.8 12.7 20.8 L11.2 20.8 C9.6 20.8 8.1 20.1 7.1 18.9 L3.7 14.2 A1.5 1.5 0 0 1 5.9 12.2 L7.5 13.2 Z" fill="#F8C99B" stroke="#4A3527" stroke-width="1.35" stroke-linejoin="round"/></svg>)";
 
 struct ToolbarToolButton : VirtIconButton {
     // not owned: cached, the white version of the icon for the accent fill
@@ -1441,9 +1443,16 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
         return;
     }
     // a click on the tool that is already active does not restart it: its color
-    // and thickness drop-down opens (and the next click closes it again)
+    // and thickness drop-down opens (and the next click closes it again); for
+    // the Eraser a second click toggles its quick properties (Split/Whole,
+    // Small/Med/Large) on and off, like PDF Annotator's second click
     if (IsPlacingAnnotation(win) && OrigCommandId(win->annotPlacement.cmdId) == OrigCommandId(cmdId)) {
-        if (IsAnnotColorCmd(cmdId)) {
+        if (OrigCommandId(cmdId) == CmdInkEraser) {
+            if (ToolbarVirt* tb = win->toolbarVirt) {
+                tb->toolPropsUserHidden = !tb->toolPropsUserHidden;
+                ApplyInkToolProps(win);
+            }
+        } else if (IsAnnotColorCmd(cmdId)) {
             ToolbarVirt* tb = win->toolbarVirt;
             if (tb && tb->hoverCmdId == cmdId && tb->hoverSticky) {
                 HideToolbarHoverDropdown(win);
@@ -3040,12 +3049,23 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
 
 static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
 
-// the tools the full screen left-edge rail carries, top to bottom
+// The primary PDF Annotator tool set, in PDF Annotator order (both the
+// horizontal Edit PDF row and the full screen left-edge rail show exactly
+// this): Select | Hand | Pen Marker Eraser | Note Text Line Rect Circle |
+// Undo Redo Save | Favorites. The other annotation buttons stay in
+// gPdfAnnotationButtons (their state is still updated) but are parked.
 static const int kRailToolCmdIds[] = {
-    CmdAnnotationHighlightBrush, CmdInkHighlighter,    CmdCreateAnnotInk,   CmdInkEraser,
-    CmdCreateAnnotText,          CmdCreateAnnotFreeText, CmdCreateAnnotLine,  CmdCreateAnnotSquare,
-    CmdCreateAnnotCircle,        CmdUndo,               CmdRedo,             CmdSaveAnnotations,
+    CmdCreateAnnotInk,    CmdInkHighlighter,     CmdInkEraser,
+    CmdCreateAnnotText,   CmdCreateAnnotFreeText, CmdCreateAnnotLine,
+    CmdCreateAnnotSquare, CmdCreateAnnotCircle, CmdUndo,
+    CmdRedo,              CmdSaveAnnotations,
 };
+
+// a group break before these commands (ink -> note/text/shapes -> history)
+static bool IsToolGroupStart(int cmdId) {
+    return cmdId == CmdCreateAnnotText || cmdId == CmdUndo;
+}
+
 
 static VirtCtrl* MakeRailSeparator() {
     auto* sep = new VirtCustom();
@@ -3185,6 +3205,7 @@ struct ToolPropButton : VirtCtrl {
     Color col = kColorUnset; // Swatch
     int value = 0;           // Pill: width; EraserMode: 0/1; EraserSize: radius
     bool forMarker = false;  // Swatch / Pill
+    int forTool = 0;         // 1 Pen, 2 Marker, 3 Eraser (which row owns it)
     PlatformFont* font = nullptr; // not owned
     Str text;                     // owned: a Pill's label
 
@@ -3291,9 +3312,10 @@ static void OnToolPropClicked(MainWindow* win, VirtMouseEvent* ev) {
     ev->didHandle = true;
 }
 
-static ToolPropButton* MakeToolPropButton(MainWindow* win, ToolbarVirt* tb, ToolPropKind kind, Str label) {
+static ToolPropButton* MakeToolPropButton(MainWindow* win, ToolbarVirt* tb, ToolPropKind kind, Str label, int tool) {
     auto* b = new ToolPropButton();
     b->kind = kind;
+    b->forTool = tool;
     // a non-zero id that is not PageInfoId: the toolbar's point lookup sees it
     // as a control (so a click is never mistaken for dragging the window)
     b->id = 1;
@@ -3329,7 +3351,7 @@ static ILayout* MakeToolPropsRow(MainWindow* win, ToolbarVirt* tb, int tool) {
         int nCols = marker ? dimofi(kToolPropMarkerColors) : dimofi(kToolPropPenColors);
         for (int i = 0; i < nCols; i++) {
             const char* cs = marker ? kToolPropMarkerColors[i] : kToolPropPenColors[i];
-            auto* sw = MakeToolPropButton(win, tb, ToolPropKind::Swatch, {});
+            auto* sw = MakeToolPropButton(win, tb, ToolPropKind::Swatch, {}, tool);
             sw->forMarker = marker;
             sw->col = ParseColor(Str(cs));
             sw->SetTooltip(marker ? fmt("Highlighter color %s", Str(cs)) : fmt("Pen color %s", Str(cs)));
@@ -3339,7 +3361,7 @@ static ILayout* MakeToolPropsRow(MainWindow* win, ToolbarVirt* tb, int tool) {
         int nW = marker ? dimofi(kToolPropMarkerWidths) : dimofi(kToolPropPenWidths);
         for (int i = 0; i < nW; i++) {
             int w = marker ? kToolPropMarkerWidths[i] : kToolPropPenWidths[i];
-            auto* pill = MakeToolPropButton(win, tb, ToolPropKind::Pill, fmt("%d", w));
+            auto* pill = MakeToolPropButton(win, tb, ToolPropKind::Pill, fmt("%d", w), tool);
             pill->forMarker = marker;
             pill->value = w;
             pill->SetTooltip(fmt("%s width: %d pt", Str(marker ? "Highlighter" : "Pen"), w));
@@ -3354,7 +3376,7 @@ static ILayout* MakeToolPropsRow(MainWindow* win, ToolbarVirt* tb, int tool) {
         "Whole: a stroke the eraser touches is erased completely",
     };
     for (int i = 0; i < 2; i++) {
-        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserMode, Str(kEraserModeLabels[i]));
+        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserMode, Str(kEraserModeLabels[i]), tool);
         pill->value = i;
         pill->SetTooltip(Tr(kEraserModeTips[i]));
         row->AddChild(pill);
@@ -3362,7 +3384,7 @@ static ILayout* MakeToolPropsRow(MainWindow* win, ToolbarVirt* tb, int tool) {
     addSpacer();
     static const char* kEraserSizeLabels[] = {"Small", "Med", "Large"};
     for (int i = 0; i < dimofi(kToolPropEraserSizes); i++) {
-        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserSize, Str(kEraserSizeLabels[i]));
+        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserSize, Str(kEraserSizeLabels[i]), tool);
         pill->value = kToolPropEraserSizes[i];
         pill->SetTooltip(fmt("Eraser size: %s (%d px)", Str(kEraserSizeLabels[i]), kToolPropEraserSizes[i]));
         row->AddChild(pill);
@@ -3370,12 +3392,86 @@ static ILayout* MakeToolPropsRow(MainWindow* win, ToolbarVirt* tb, int tool) {
     return row;
 }
 
+// The same tool options for the full screen rail: a narrow vertical column of
+// 2-per-row swatches and short pills, so the whole rail window stays a slim
+// strip (never a wide box beside it, which showed as a giant gray rectangle).
+static ILayout* MakeToolPropsColumn(MainWindow* win, ToolbarVirt* tb, int tool) {
+    auto* col = new VBox();
+    col->alignMain = MainAxisAlign::MainStart;
+    col->alignCross = CrossAxisAlign::CrossCenter;
+    col->AddChild(MakeRailSeparator());
+    auto makeRow = [col]() -> HBox* {
+        auto* r = new HBox();
+        r->alignMain = MainAxisAlign::MainCenter;
+        r->alignCross = CrossAxisAlign::CrossCenter;
+        col->AddChild(r);
+        return r;
+    };
+    if (tool == 1 || tool == 2) {
+        bool marker = tool == 2;
+        int nCols = marker ? dimofi(kToolPropMarkerColors) : dimofi(kToolPropPenColors);
+        HBox* row = nullptr;
+        for (int i = 0; i < nCols; i++) {
+            if (i % 2 == 0) {
+                row = makeRow();
+            }
+            const char* cs = marker ? kToolPropMarkerColors[i] : kToolPropPenColors[i];
+            auto* sw = MakeToolPropButton(win, tb, ToolPropKind::Swatch, {}, tool);
+            sw->forMarker = marker;
+            sw->col = ParseColor(Str(cs));
+            sw->SetTooltip(marker ? fmt("Highlighter color %s", Str(cs)) : fmt("Pen color %s", Str(cs)));
+            row->AddChild(sw);
+        }
+        int nW = marker ? dimofi(kToolPropMarkerWidths) : dimofi(kToolPropPenWidths);
+        row = nullptr;
+        for (int i = 0; i < nW; i++) {
+            if (i % 2 == 0) {
+                row = makeRow();
+            }
+            int w = marker ? kToolPropMarkerWidths[i] : kToolPropPenWidths[i];
+            auto* pill = MakeToolPropButton(win, tb, ToolPropKind::Pill, fmt("%d", w), tool);
+            pill->forMarker = marker;
+            pill->value = w;
+            pill->SetTooltip(fmt("%s width: %d pt", Str(marker ? "Highlighter" : "Pen"), w));
+            row->AddChild(pill);
+        }
+        return col;
+    }
+
+    // Eraser: compact Split/Whole and Small/Med/Large pills
+    static const char* kModeShort[] = {"S", "W"};
+    static const char* kModeTips[] = {
+        "Split: erase only the part of a stroke under the eraser",
+        "Whole: a stroke the eraser touches is erased completely",
+    };
+    HBox* row = makeRow();
+    for (int i = 0; i < 2; i++) {
+        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserMode, Str(kModeShort[i]), tool);
+        pill->value = i;
+        pill->SetTooltip(Tr(kModeTips[i]));
+        row->AddChild(pill);
+    }
+    static const char* kSizeShort[] = {"S", "M", "L"};
+    static const char* kSizeFull[] = {"Small", "Med", "Large"};
+    row = nullptr;
+    for (int i = 0; i < dimofi(kToolPropEraserSizes); i++) {
+        if (i % 2 == 0) {
+            row = makeRow();
+        }
+        auto* pill = MakeToolPropButton(win, tb, ToolPropKind::EraserSize, Str(kSizeShort[i]), tool);
+        pill->value = kToolPropEraserSizes[i];
+        pill->SetTooltip(fmt("Eraser size: %s (%d px)", Str(kSizeFull[i]), kToolPropEraserSizes[i]));
+        row->AddChild(pill);
+    }
+    return col;
+}
+
 // show the Tool Properties strip for the tool that is active (and the right
 // row inside it), hiding it completely while Select / Hand is in use
 static void ApplyInkToolProps(MainWindow* win) {
     ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
     VirtHost* host = tb ? tb->host : nullptr;
-    if (!tb || !host || !tb->toolPropsRow) {
+    if (!tb || !host || !tb->toolPropsPenRow) {
         return;
     }
     int tool = 0; // 1 Pen, 2 Marker, 3 Eraser
@@ -3387,24 +3483,39 @@ static void ApplyInkToolProps(MainWindow* win) {
             tool = 3;
         }
     }
+    bool toolChanged = tb->toolPropsTool != tool;
+    if (toolChanged) {
+        tb->toolPropsTool = tool;
+        // a second-click hide belongs to the tool it was done on
+        tb->toolPropsUserHidden = false;
+    }
+    bool show = tool != 0 && !tb->toolPropsUserHidden;
+    if (!toolChanged && show == tb->toolPropsShown) {
+        host->Invalidate(true);
+        return;
+    }
     auto setVis = [](ILayout* l, bool v) {
         if (l) {
             l->SetVisibility(v ? Visibility::Visible : Visibility::Collapse);
         }
     };
-    bool show = tool != 0;
+    tb->toolPropsShown = show;
     setVis(tb->toolPropsPenRow, tool == 1);
     setVis(tb->toolPropsMarkerRow, tool == 2);
     setVis(tb->toolPropsEraserRow, tool == 3);
     setVis(tb->toolPropsRow, show);
-    bool visibilityChanged = show != tb->toolPropsShown;
-    tb->toolPropsShown = show;
-    if (!visibilityChanged) {
-        host->Invalidate(true);
-        return;
-    }
+    // collapsed rows are skipped by layout, so their buttons keep old bounds:
+    // clear them so a click on the now-empty spot is not taken for a button
+    auto clearHiddenPropBounds = [&]() {
+        for (VirtCtrl* w : tb->toolPropBtns) {
+            auto* b = (ToolPropButton*)w;
+            if (!show || b->forTool != tool) {
+                w->bounds = {};
+            }
+        }
+    };
     if (tb->isVerticalRail) {
-        // the floating palette grows to the side when a strip row is shown
+        // the slim rail grows only as wide as its own options column
         if (tb->toolPropsRoot) {
             Size sz = tb->toolPropsRoot->Layout(ExpandInf());
             tb->railDx = sz.dx;
@@ -3412,11 +3523,13 @@ static void ApplyInkToolProps(MainWindow* win) {
         }
         PositionOverlayToolbar(win);
         host->Relayout();
+        clearHiddenPropBounds();
         host->Invalidate(true);
         return;
     }
     ToolbarSetHeight(win, ToolbarDyForWidth(win, HwndClientRect(win->hwndToolbar).dx));
     host->Relayout();
+    clearHiddenPropBounds();
     host->Invalidate(true);
     if (win->isToolbarOverlay) {
         PositionOverlayToolbar(win);
@@ -3427,7 +3540,7 @@ static void ApplyInkToolProps(MainWindow* win) {
 static void ScheduleInkToolPropsUpdate(MainWindow* win) {
     ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
     VirtHost* host = tb ? tb->host : nullptr;
-    if (!tb || !host || !tb->toolPropsRow) {
+    if (!tb || !host || !tb->toolPropsPenRow) {
         return;
     }
     host->SetTimer(kInkToolPropsTimerId, 1);
@@ -3456,6 +3569,8 @@ static void BuildToolbarLayout(MainWindow* win) {
     tb->toolPropsEraserRow = nullptr;
     tb->toolPropsRoot = nullptr;
     tb->toolPropsShown = false;
+    tb->toolPropsTool = -1;
+    tb->toolPropsUserHidden = false;
     tb->buttonRow = nullptr;
     tb->pageLabel = nullptr;
     tb->chapterLabel = nullptr;
@@ -3636,24 +3751,24 @@ static void BuildToolbarLayout(MainWindow* win) {
         VecAppend(tb->favButtons, fb);
     }
 
-    // the contextual Tool Properties strip: one row per ink tool, only the
-    // active tool's row is shown, and the whole strip collapses while reading
-    auto* toolPropsBox = new HBox();
-    toolPropsBox->alignMain = MainAxisAlign::MainCenter;
-    toolPropsBox->alignCross = CrossAxisAlign::CrossCenter;
-    toolPropsBox->rtl = rtl;
-    tb->toolPropsPenRow = MakeToolPropsRow(win, tb, 1);
-    tb->toolPropsMarkerRow = MakeToolPropsRow(win, tb, 2);
-    tb->toolPropsEraserRow = MakeToolPropsRow(win, tb, 3);
-    tb->toolPropsPenRow->SetVisibility(Visibility::Collapse);
-    tb->toolPropsMarkerRow->SetVisibility(Visibility::Collapse);
-    tb->toolPropsEraserRow->SetVisibility(Visibility::Collapse);
-    toolPropsBox->AddChild(tb->toolPropsPenRow);
-    toolPropsBox->AddChild(tb->toolPropsMarkerRow);
-    toolPropsBox->AddChild(tb->toolPropsEraserRow);
-
     int padX = DpiScale(kToolbarRowPadX);
     if (!vertical) {
+        // the contextual Tool Properties strip: one row per ink tool, only the
+        // active tool's row is shown, and the whole strip collapses while reading
+        auto* toolPropsBox = new HBox();
+        toolPropsBox->alignMain = MainAxisAlign::MainCenter;
+        toolPropsBox->alignCross = CrossAxisAlign::CrossCenter;
+        toolPropsBox->rtl = rtl;
+        tb->toolPropsPenRow = MakeToolPropsRow(win, tb, 1);
+        tb->toolPropsMarkerRow = MakeToolPropsRow(win, tb, 2);
+        tb->toolPropsEraserRow = MakeToolPropsRow(win, tb, 3);
+        tb->toolPropsPenRow->SetVisibility(Visibility::Collapse);
+        tb->toolPropsMarkerRow->SetVisibility(Visibility::Collapse);
+        tb->toolPropsEraserRow->SetVisibility(Visibility::Collapse);
+        toolPropsBox->AddChild(tb->toolPropsPenRow);
+        toolPropsBox->AddChild(tb->toolPropsMarkerRow);
+        toolPropsBox->AddChild(tb->toolPropsEraserRow);
+
         auto* annotationBox = new HBox();
         annotationBox->alignMain = MainAxisAlign::MainCenter;
         annotationBox->alignCross = CrossAxisAlign::CrossCenter;
@@ -3661,8 +3776,36 @@ static void BuildToolbarLayout(MainWindow* win) {
         annotationBox->AddChild(tb->selectBtn);
         annotationBox->AddChild(tb->handBtn);
         annotationBox->AddChild(MakeToolbarSeparator(tb->rowDy));
-        for (VirtCtrl* w : created) {
-            annotationBox->AddChild(w);
+        // the primary PDF Annotator tool set in order: Pen Marker Eraser |
+        // Note Text Line Rect Circle | Undo Redo Save
+        bool used[64] = {};
+        int nCreated = len(created);
+        int prevPi = -1;
+        for (int cmdId : kRailToolCmdIds) {
+            int pi = -1;
+            for (int i = 0; i < kPdfAnnotationButtonsCount && i < 64; i++) {
+                if (gPdfAnnotationButtons[i].cmdId == cmdId) {
+                    pi = i;
+                    break;
+                }
+            }
+            if (pi < 0 || pi >= nCreated || used[pi] || !HasToolbarButtonContent(gPdfAnnotationButtons[pi])) {
+                continue;
+            }
+            if (IsToolGroupStart(cmdId) && prevPi >= 0) {
+                annotationBox->AddChild(MakeToolbarSeparator(tb->rowDy));
+            }
+            used[pi] = true;
+            prevPi = pi;
+            annotationBox->AddChild(created[pi]);
+        }
+        // everything else stays owned and in the tree, but collapsed
+        auto* parked = new VBox();
+        parked->SetVisibility(Visibility::Collapse);
+        for (int i = 0; i < nCreated; i++) {
+            if (!(i < 64 && used[i])) {
+                parked->AddChild(created[i]);
+            }
         }
         // Favorites at the end of the row, after a separator
         annotationBox->AddChild(MakeToolbarSeparator(tb->rowDy));
@@ -3679,11 +3822,22 @@ static void BuildToolbarLayout(MainWindow* win) {
         tb->toolPropsRow = new Padding(toolPropsBox, Insets{DpiScale(3), padX, DpiScale(3), padX});
         tb->toolPropsRow->SetVisibility(Visibility::Collapse);
         root->AddChild(tb->toolPropsRow);
+        root->AddChild(parked);
         tb->host->SetLayout(root);
         return;
     }
 
     // --- full screen: the left-edge vertical tool rail ----------------------
+    // The active tool's options are a narrow column inside the rail itself, so
+    // the rail window is never wider than the rail: no rectangle beside it.
+    tb->toolPropsRow = nullptr;
+    tb->toolPropsPenRow = MakeToolPropsColumn(win, tb, 1);
+    tb->toolPropsMarkerRow = MakeToolPropsColumn(win, tb, 2);
+    tb->toolPropsEraserRow = MakeToolPropsColumn(win, tb, 3);
+    tb->toolPropsPenRow->SetVisibility(Visibility::Collapse);
+    tb->toolPropsMarkerRow->SetVisibility(Visibility::Collapse);
+    tb->toolPropsEraserRow->SetVisibility(Visibility::Collapse);
+
     int railPadY = std::max(DpiScale(4), cyPad - DpiScale(2));
     tb->selectBtn->padding = {railPadY, iconPad, railPadY, iconPad};
     tb->handBtn->padding = {railPadY, iconPad, railPadY, iconPad};
@@ -3709,9 +3863,8 @@ static void BuildToolbarLayout(MainWindow* win) {
         if (pi < 0 || pi >= nCreated || used[pi] || !HasToolbarButtonContent(gPdfAnnotationButtons[pi])) {
             continue;
         }
-        // group separators like the horizontal row: ink / text / shapes / history
-        bool groupBreak = (cmdId == CmdCreateAnnotText || cmdId == CmdCreateAnnotLine || cmdId == CmdUndo);
-        if (groupBreak && prevPi >= 0) {
+        // group separators like the horizontal row: ink / note-text-shapes / history
+        if (IsToolGroupStart(cmdId) && prevPi >= 0) {
             railBox->AddChild(MakeRailSeparator());
         }
         VirtCtrl* w = created[pi];
@@ -3731,6 +3884,11 @@ static void BuildToolbarLayout(MainWindow* win) {
         parked->AddChild(created[i]);
     }
 
+    // the active tool's compact options, stacked in the rail itself
+    railBox->AddChild(tb->toolPropsPenRow);
+    railBox->AddChild(tb->toolPropsMarkerRow);
+    railBox->AddChild(tb->toolPropsEraserRow);
+
     // the Favorites at the foot of the rail, below a separator
     railBox->AddChild(MakeRailSeparator());
     int favPadY = std::max(DpiScale(2), railPadY - DpiScale(2));
@@ -3739,24 +3897,12 @@ static void BuildToolbarLayout(MainWindow* win) {
         railBox->AddChild(favs[fi]);
     }
 
-    // the Tool Properties strip floats beside the rail (a compact palette),
-    // collapsed while reading; collapsed children take no room, so the rail
-    // alone is exactly the 2B rail
-    tb->toolPropsRow = new Padding(toolPropsBox, Insets{favPadY + DpiScale(2), DpiScale(6), DpiScale(6), DpiScale(6)});
-    tb->toolPropsRow->SetVisibility(Visibility::Collapse);
-    auto* paletteRow = new HBox();
-    paletteRow->alignMain = MainAxisAlign::MainStart;
-    paletteRow->alignCross = CrossAxisAlign::CrossStart;
-    paletteRow->rtl = rtl;
-    paletteRow->AddChild(railBox);
-    paletteRow->AddChild(tb->toolPropsRow);
-
     auto* root = new VBox();
     root->alignCross = CrossAxisAlign::Stretch;
-    root->AddChild(paletteRow);
+    root->AddChild(railBox);
     root->AddChild(parked);
     tb->toolPropsRoot = root;
-    // measure the strip before the host window is resized to it
+    // measure the rail before the host window is resized to it
     Size sz = root->Layout(ExpandInf());
     tb->railDx = sz.dx;
     tb->railDy = sz.dy;

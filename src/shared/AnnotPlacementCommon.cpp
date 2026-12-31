@@ -12,6 +12,7 @@
 #include "EngineBase.h"
 #include "EngineAll.h"
 #include "DisplayModel.h"
+#include "RenderCache.h"
 #include "Theme.h"
 #include "TextSelection.h"
 #include "AIChatTypes.h"
@@ -94,6 +95,7 @@ void AnnotPlacement::Reset() {
     inkHoldMs = 0;
     inkShape = 0;
     VecClear(inkShapePoints);
+    inkShiftLine = false;
 }
 
 AnnotPlacementKind KindOf(MainWindow* win) {
@@ -627,6 +629,9 @@ struct PendingInkStroke {
     // never draw it in a color or width different from the annotation's
     Color color = kInkDefaultColor;
     int borderWidth = 0;
+    // render generation of the commit (see AnnotationPlacementInkCommitted);
+    // 0 while the annotation has not reached the engine yet
+    int commitGen = 0;
     Vec<PointF> points;
     Vec<int> strokeCounts;
 };
@@ -692,14 +697,39 @@ void AnnotationPlacementKeepInkVisible(MainWindow* win) {
     VecAppend(gPendingInkStrokes, st);
 }
 
-void AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo) {
+void AnnotationPlacementInkCommitted(MainWindow* win, DisplayModel* dm, int pageNo) {
+    if (!gRenderCache) {
+        return;
+    }
+    gRenderCache->BumpInkCommitGen();
+    int gen = gRenderCache->InkCommitGen();
     for (int i = len(gPendingInkStrokes) - 1; i >= 0; i--) {
         PendingInkStroke* st = gPendingInkStrokes[i];
-        if (st->win == win && st->dm == dm && st->pageNo == pageNo) {
-            VecRemoveAt(gPendingInkStrokes, i);
-            FreePendingInkStroke(st);
+        if (st->win == win && st->dm == dm && st->pageNo == pageNo && st->commitGen == 0) {
+            st->commitGen = gen;
+            return;
         }
     }
+}
+
+bool AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo, int paintedGen) {
+    int curGen = gRenderCache ? gRenderCache->InkCommitGen() : 0;
+    bool anyLeft = false;
+    for (int i = len(gPendingInkStrokes) - 1; i >= 0; i--) {
+        PendingInkStroke* st = gPendingInkStrokes[i];
+        if (st->win != win || st->dm != dm || st->pageNo != pageNo) {
+            continue;
+        }
+        // 0: the commit never reached the engine, nothing new is missing
+        int needGen = st->commitGen != 0 ? st->commitGen : curGen;
+        if (needGen <= paintedGen) {
+            VecRemoveAt(gPendingInkStrokes, i);
+            FreePendingInkStroke(st);
+        } else {
+            anyLeft = true;
+        }
+    }
+    return !anyLeft;
 }
 
 int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm) {
@@ -1043,7 +1073,8 @@ void AnnotationPlacementInkHoldElapsed(MainWindow* win) {
         return;
     }
     AnnotPlacement& p = win->annotPlacement;
-    if (!p.mouseDown || p.inkShape != 0 || OrigCommandId(p.cmdId) == CmdInkHighlighter || !dm->ValidPageNo(p.pageNo)) {
+    if (!p.mouseDown || p.inkShape != 0 || p.inkShiftLine || OrigCommandId(p.cmdId) == CmdInkHighlighter ||
+        !dm->ValidPageNo(p.pageNo)) {
         return;
     }
     Vec<PointF> stroke;
@@ -1152,7 +1183,27 @@ static void CommitInkShape(MainWindow* win, DisplayModel* dm) {
     CommitPlacementCommand(win, end);
 }
 
-static bool HandleInkDown(MainWindow* win, Point pt) {
+// Pen + Shift: the current stroke is just a straight line from where the pen
+// went down to the pointer. Collapses the going stroke to [start, pt] so the
+// live preview is the exact line that is committed on pen-up.
+static void SetInkShiftLineEnd(DisplayModel* dm, MainWindow* win, Point pt) {
+    AnnotPlacement& p = win->annotPlacement;
+    int count = len(p.strokeCounts) > 0 ? VecLast(p.strokeCounts) : 0;
+    if (count <= 0 || !dm || !dm->ValidPageNo(p.pageNo)) {
+        return;
+    }
+    int startIdx = len(p.points) - count;
+    if (startIdx < 0) {
+        return;
+    }
+    if (len(p.points) > startIdx + 1) {
+        VecRemoveAtN(p.points, startIdx + 1, len(p.points) - startIdx - 1);
+    }
+    VecAppend(p.points, dm->CvtFromScreen(pt, p.pageNo));
+    VecLast(p.strokeCounts) = len(p.points) - startIdx;
+}
+
+static bool HandleInkDown(MainWindow* win, Point pt, bool isShift) {
     if (!IsPlacingInkAnnotation(win)) {
         return false;
     }
@@ -1182,6 +1233,8 @@ static bool HandleInkDown(MainWindow* win, Point pt) {
     }
     VecAppend(p.strokeCounts, 0);
     p.mouseDown = true;
+    // Pen with Shift held: a straight line from here to the pointer
+    p.inkShiftLine = isShift && OrigCommandId(p.cmdId) == CmdCreateAnnotInk;
     AppendInkPoint(win, dm, pt);
     PlacementCaptureMouse(win);
     p.inkShape = 0;
@@ -1206,7 +1259,12 @@ static bool HandleInkUp(MainWindow* win, Point pt) {
         StartAnnotationPlacement(win, cmdId);
         return true;
     }
-    AppendInkPoint(win, dm, pt);
+    if (p.inkShiftLine && dm && dm->ValidPageNo(p.pageNo)) {
+        SetInkShiftLineEnd(dm, win, pt);
+        p.inkShiftLine = false;
+    } else {
+        AppendInkPoint(win, dm, pt);
+    }
     // the stroke stays painted over the page until the re-rendered page bitmap
     // has it, so lifting the pen never blinks the ink out
     AnnotationPlacementKeepInkVisible(win);
@@ -1253,7 +1311,7 @@ static bool HandleEraserUp(MainWindow* win, Point pt) {
 bool AnnotationPlacementOnLeftDown(MainWindow* win, Point pt, bool isShift, bool isCtrl) {
     switch (KindOf(win)) {
         case AnnotPlacementKind::Ink:
-            HandleInkDown(win, pt);
+            HandleInkDown(win, pt, isShift);
             return true;
         case AnnotPlacementKind::Eraser:
             HandleEraserDown(win, pt);
@@ -1291,7 +1349,7 @@ bool AnnotationPlacementOnLeftUp(MainWindow* win, Point pt, bool isShift) {
 
 bool AnnotationPlacementOnLeftDblClk(MainWindow* win, Point pt) {
     if (IsPlacingInkAnnotation(win)) {
-        HandleInkDown(win, pt);
+        HandleInkDown(win, pt, false);
         return true;
     }
     // a quick second press comes as a double click
@@ -1442,6 +1500,15 @@ bool AnnotationPlacementOnMouseMove(MainWindow* win, Point pt, bool isShift, boo
                     }
                     break;
                 }
+                if (OrigCommandId(p.cmdId) == CmdCreateAnnotInk && isShift && len(p.strokeCounts) > 0) {
+                    // Pen + Shift: straight line from the stroke's start to here
+                    p.inkShiftLine = true;
+                    SetInkShiftLineEnd(dm, win, pt);
+                    RestartInkHold(win, pt);
+                    win->RedrawCanvas();
+                    break;
+                }
+                p.inkShiftLine = false;
                 AppendInkPoint(win, dm, pt);
                 int slack = DpiScale(kInkHoldSlackPx);
                 if (abs(pt.x - p.inkHoldAnchor.x) > slack || abs(pt.y - p.inkHoldAnchor.y) > slack) {

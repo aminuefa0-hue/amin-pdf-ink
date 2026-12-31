@@ -82,6 +82,11 @@ struct BitmapCacheEntry {
     // RenderCache::darkModeEpoch at render time; entries from an older epoch
     // were rendered/recolored with stale colors and must not be reused
     u32 darkModeEpoch = 0;
+    // RenderCache::inkCommitGen sampled when the page render started: the
+    // bitmap is guaranteed to include every ink commit up to this generation,
+    // and never one after it. A pending ink stroke from a newer commit is
+    // kept painted over the page until a bitmap with a high enough gen shows
+    int inkCommitGen = 0;
 
     BitmapCacheEntry(DisplayModel* dm, int pageNo, int rotation, float zoom, TilePosition tile, Pixmap* bitmap) {
         this->dm = dm;
@@ -111,6 +116,8 @@ struct PageRenderRequest {
     AbortCookie* abortCookie = nullptr;
     u32 darkModeEpoch = 0;
     bool grayscale = false;
+    // RenderCache::inkCommitGen sampled right before the page render starts
+    int inkCommitGen = 0;
     // DisplayModel::brightness / contrast when the render started
     int brightness = 0;
     int contrast = 0;
@@ -204,6 +211,12 @@ struct RenderCache {
     // BumpDarkModeEpoch, which holds requestAccess
     u32 darkModeEpoch = 0;
     void BumpDarkModeEpoch();
+    // Written on the UI thread when a committed ink stroke reaches the engine,
+    // read on render threads when a page render starts. A bitmaps's gen says
+    // which ink commits it is guaranteed to contain (see BitmapCacheEntry).
+    AtomicInt inkCommitGen = 0;
+    int InkCommitGen() { return AtomicIntGet(&inkCommitGen); }
+    void BumpInkCommitGen() { AtomicIntAdd(&inkCommitGen, 1); }
 
     /* Interface for page rendering thread */
     Semaphore startRendering; // signaled once per queued request
@@ -237,11 +250,15 @@ struct RenderCache {
     void Invalidate(DisplayModel* dm, int pageNo, RectF rect);
     void InvalidateAll(DisplayModel* dm);
 #if OS_WIN
-    int Paint(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue);
+    // outMinInkGen (optional) receives the lowest inkCommitGen of the bitmaps
+    // painted for this page in this call (INT_MAX left untouched when none)
+    int Paint(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue,
+              int* outMinInkGen = nullptr);
 #endif
     // ng: orig paints the cached tiles with GDI into an HDC; here they go
     // through the gpui canvas (src/gui/DocCanvas.cpp)
-    int Paint(gpui::PaintCtx* ctx, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue);
+    int Paint(gpui::PaintCtx* ctx, Rect bounds, DisplayModel* dm, int pageNo, PageInfo* pi, bool* renderOutOfDateCue,
+              int* outMinInkGen = nullptr);
 
     bool ClearCurrentRequest(int threadIdx);
     bool GetNextRequest(PageRenderRequest* req, int threadIdx);
@@ -275,10 +292,12 @@ struct RenderCache {
 
 #if OS_WIN
     int PaintTile(HDC hdc, Rect bounds, DisplayModel* dm, int pageNo, TilePosition tile, Rect tileOnScreen,
-                  bool renderMissing, bool* renderOutOfDateCue, bool* renderedReplacement);
+                  bool renderMissing, bool* renderOutOfDateCue, bool* renderedReplacement,
+                  int* outMinInkGen = nullptr);
 #endif
     int PaintTile(gpui::PaintCtx* ctx, Rect bounds, DisplayModel* dm, int pageNo, TilePosition tile, Rect tileOnScreen,
-                  bool renderMissing, bool* renderOutOfDateCue, bool* renderedReplacement);
+                  bool renderMissing, bool* renderOutOfDateCue, bool* renderedReplacement,
+                  int* outMinInkGen = nullptr);
     i64 CacheBytes(int& nEntriesOut, i64* budgetOut = nullptr);
 
     void RecordFinishedRequest(PageRenderRequest* req);
