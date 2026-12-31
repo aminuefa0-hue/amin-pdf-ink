@@ -3225,7 +3225,6 @@ static void BuildToolbarLayout(MainWindow* win) {
     auto* railBox = new VBox();
     railBox->alignMain = MainAxisAlign::MainCenter;
     railBox->alignCross = CrossAxisAlign::CrossCenter;
-    railBox->rtl = rtl;
     railBox->AddChild(tb->selectBtn);
     railBox->AddChild(tb->handBtn);
     railBox->AddChild(MakeRailSeparator());
@@ -3649,7 +3648,9 @@ static bool PlacementToolbarPress(MainWindow* win, VirtHostNativeMsg* ev) {
         return false; // the active tool: let the normal click open its menu
     }
     // the canvas may still hold the mouse from an interrupted drag: give it up
-    CanvasSetCapture(win, false);
+    if (GetCapture() == win->hwndCanvas) {
+        ReleaseCapture();
+    }
     HideToolbarHoverDropdown(win);
     ToolbarPostCommand(win, cmdId);
     ev->didHandle = true;
