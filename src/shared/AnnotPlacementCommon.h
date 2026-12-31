@@ -53,6 +53,22 @@ constexpr float kStampAnnotDefaultDx = 190.f;
 
 bool AppendInkPoint(MainWindow* win, DisplayModel* dm, Point pt);
 
+// Keep a just-committed ink stroke painted over the page until the page bitmap
+// has been re-rendered with the annotation in it. Without it the live preview
+// is dropped the instant the pen lifts and the stroke blinks out until MuPDF
+// finishes painting the page again (a visible flash on a slow CPU).
+void AnnotationPlacementKeepInkVisible(MainWindow* win);
+// the page was just painted from a fresh (not out-of-date) bitmap: the
+// annotations are in it, so the pending overlay strokes for it can go
+void AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo);
+int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm);
+bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx, int& pageNo, bool& highlight,
+                                     Vec<PointF>& points, Vec<int>& strokeCounts);
+// the mouse capture went away mid-stroke (another window took it, the button
+// up was lost): close the stroke cleanly instead of waiting for an up that
+// may never come. Returns true if there was a drag under way.
+bool AnnotationPlacementOnCaptureLost(MainWindow* win);
+
 // Hold the pen this still for this long at the end of an ink stroke and it
 // snaps to the shape it resembles (from the SumatraPDF+ fork)
 constexpr int kInkHoldSlackPx = 4;

@@ -34,6 +34,13 @@ void UpdateFindbox(MainWindow*);
 void SetToolbarButtonEnableState(MainWindow*, int cmdId, bool isEnabled);
 bool ShouldShowToolbar(MainWindow*);
 bool ShouldOverlayToolbar(MainWindow*);
+// what the window's own toolbar state should be: fullscreen turns the
+// toolbar into a left-edge vertical tool rail (overlay), everything else is
+// the usual top toolbar / overlay / hidden rules
+bool ToolbarShouldShow(MainWindow*);
+bool ToolbarShouldOverlay(MainWindow*);
+// fullscreen and not the pinned top toolbar: the left-edge vertical rail
+bool ToolbarIsVerticalRail(MainWindow*);
 void ShowOrHideToolbar(MainWindow*);
 void PositionOverlayToolbar(MainWindow*);
 void UpdateOverlayToolbarForMouse(MainWindow*);
@@ -146,6 +153,13 @@ struct ToolbarVirt {
     Vec<VirtCtrl*> items; // not owned; the layout owns them
     Vec<VirtCtrl*> annotationItems;
     ILayout* annotationRow = nullptr;
+    // Select (Mouse Mode: Default) and Hand (Mouse Mode: Hand), beside the tools
+    VirtCtrl* selectBtn = nullptr;
+    VirtCtrl* handBtn = nullptr;
+    // fullscreen left-edge vertical rail instead of the two horizontal rows
+    bool isVerticalRail = false;
+    int railDx = 0;
+    int railDy = 0;
     // the main buttons; wraps onto more rows when the window is narrow
     Wrap* buttonRow = nullptr;
     VirtText* pageLabel = nullptr;

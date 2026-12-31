@@ -33,6 +33,7 @@
 #include "WindowTab.h"
 #include "resource.h"
 #include "Commands.h"
+#include "MouseMode.h"
 #include "AppTools.h"
 #include "CommandAvailability.h"
 #include "Menu.h"
@@ -132,6 +133,122 @@ struct ToolbarPageTotal : VirtText {
     }
 };
 
+//--- PDF Annotator style tool buttons --------------------------------------
+//
+// The annotation tools, Hand and Select are drawn like PDF Annotator's rail:
+// the active tool gets a crisp rounded fill in the app accent (#2E5987) with a
+// white icon, and a tool with a color (Pen ink, Marker, text, shapes) carries a
+// small dot of the color it will draw with.
+
+constexpr Color kToolAccentColor = MkRgb(0x2E, 0x59, 0x87);
+constexpr Color kToolAccentIconColor = MkRgb(0xff, 0xff, 0xff);
+
+static const char* kIconToolSelect =
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 17.56a1.2 1.2 0 0 0 2.23 .31l2.09 -3.09l4.91 4.9a1.07 1.07 0 0 0 1.51 0l1.05 -1.05a1.07 1.07 0 0 0 0 -1.51l-4.91 -4.9l3.12 -2.09a1.2 1.2 0 0 0 -.31 -2.23l-13.58 -3.9l3.9 13.56z"/></svg>)";
+static const char* kIconToolHand =
+    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13v-7.5a1.5 1.5 0 0 1 3 0v6.5"/><path d="M11 11.5v-2a1.5 1.5 0 0 1 3 0v2.5"/><path d="M14 10.5a1.5 1.5 0 0 1 3 0v1.5"/><path d="M17 11.5a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1 -6 6h-2a6 6 0 0 1 -5 -2.7c-.3 -.5 -1.4 -2.4 -3.3 -5.7a1.5 1.5 0 0 1 .5 -2.02a1.87 1.87 0 0 1 2.28 .28l1.52 1.52"/></svg>)";
+
+struct ToolbarToolButton : VirtIconButton {
+    // not owned: cached, the white version of the icon for the accent fill
+    Pixmap* pixmapOnAccent = nullptr;
+    // the color the tool draws with (kColorUnset: none), shown as a small dot
+    Color accentDot = kColorUnset;
+
+    void SetAccentDot(Color c) {
+        Color opaque = c == kColorUnset ? kColorUnset : MkRgb(GetRed(c), GetGreen(c), GetBlue(c));
+        if (opaque == accentDot) {
+            return;
+        }
+        accentDot = opaque;
+        Invalidate();
+    }
+
+    void Paint(VirtPaintCtx& ctx) override {
+        bool enabled = IsEnabled();
+        Rect b = ctx.bounds;
+        int radius = DpiScale(5);
+        Rect fill = b;
+        fill.Inflate(-DpiScale(1), -DpiScale(1));
+        if (isSelected && enabled) {
+            ctx.gfx->FillRoundedRect(fill, radius, kToolAccentColor);
+        } else if (enabled && HasFlag(vwfHovered)) {
+            ctx.gfx->FillRoundedRect(fill, radius, TbHoverColor());
+        }
+        Pixmap* px = nullptr;
+        if (!enabled && pixmapDisabled) {
+            px = pixmapDisabled;
+        } else if (isSelected && pixmapOnAccent) {
+            px = pixmapOnAccent;
+        } else {
+            px = pixmap;
+        }
+        Rect r = ctx.content;
+        if (px) {
+            Size s2 = {px->width, px->height};
+            int x = r.x + ((r.dx - s2.dx) / 2);
+            int y = r.y + ((r.dy - s2.dy) / 2);
+            ctx.gfx->DrawPixmap(px, {x, y, s2.dx, s2.dy});
+        }
+        if (accentDot != kColorUnset) {
+            int d = std::max(DpiScale(6), 5);
+            Rect dot{b.Right() - d - DpiScale(3), b.Bottom() - d - DpiScale(3), d, d};
+            // a ring of the background so the dot reads on any theme
+            ctx.gfx->FillEllipse(dot, (isSelected && enabled) ? kToolAccentIconColor : TbBgColor());
+            Rect in = dot;
+            in.Inflate(-DpiScale(1), -DpiScale(1));
+            ctx.gfx->FillEllipse(in, accentDot);
+        }
+    }
+};
+
+static void BuildToolbarLayout(MainWindow* win);
+static void RefreshToolbarIcons(MainWindow* win);
+static ToolbarToolButton* AsToolButton(VirtCtrl* w);
+
+// Full screen is PDF Annotator's reading surface: the horizontal toolbar is
+// gone and a slim vertical rail of tools sits at the left edge instead. It
+// only shows while Edit PDF is on, a tool is active, or the cursor touches
+// the left edge (see OverlayToolbarShouldShowForCursor). "Toolbar: show" in
+// fullscreen keeps the ordinary pinned top toolbar.
+bool ToolbarIsVerticalRail(MainWindow* win) {
+    if (!win || !win->IsFullScreen() || win->InPresentation() || win->isQuickLook) {
+        return false;
+    }
+    return ToolbarModeForWindow(win) != kToolbarShow;
+}
+
+bool ToolbarShouldShow(MainWindow* win) {
+    if (ToolbarIsVerticalRail(win)) {
+        return false;
+    }
+    return ShouldShowToolbar(win);
+}
+
+bool ToolbarShouldOverlay(MainWindow* win) {
+    if (ToolbarIsVerticalRail(win)) {
+        return true;
+    }
+    return ShouldOverlayToolbar(win);
+}
+
+// rebuild the toolbar's layout when it switches between the horizontal rows
+// and the full screen vertical rail
+static void EnsureToolbarLayoutMode(MainWindow* win) {
+    ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
+    if (!tb || !tb->host) {
+        return;
+    }
+    bool wantVertical = ToolbarIsVerticalRail(win);
+    if (tb->isVerticalRail == wantVertical) {
+        return;
+    }
+    BuildToolbarLayout(win);
+    RefreshToolbarIcons(win);
+    ToolbarUpdateStateForWindow(win, true);
+    tb->host->Relayout();
+    tb->host->Invalidate(true);
+}
+
 // Includes disabled items (those are not hit-testable), so a click on a gray
 // button is not treated as empty toolbar and does not start a window drag.
 VirtCtrl* ToolbarItemFromPoint(MainWindow* win, Point pt) {
@@ -154,6 +271,14 @@ VirtCtrl* ToolbarItemFromPoint(MainWindow* win, Point pt) {
         if (w->BoundsInWindow().Contains(pt)) {
             return w;
         }
+    }
+    if (tb->selectBtn && tb->selectBtn->GetVisibility() == Visibility::Visible &&
+        tb->selectBtn->BoundsInWindow().Contains(pt)) {
+        return tb->selectBtn;
+    }
+    if (tb->handBtn && tb->handBtn->GetVisibility() == Visibility::Visible &&
+        tb->handBtn->BoundsInWindow().Contains(pt)) {
+        return tb->handBtn;
     }
     if (tb->pageTotal && tb->pageTotal->GetVisibility() == Visibility::Visible &&
         tb->pageTotal->BoundsInWindow().Contains(pt)) {
@@ -415,6 +540,49 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
         }
     }
 
+    // PDF Annotator style active-tool state: the tool that is placing right now
+    // (or, with no tool on, the active mouse mode: Select / Hand) gets the
+    // accent fill, and a tool that draws in a color shows that color as a dot.
+    {
+        ToolbarVirt* tbv = win->toolbarVirt;
+        bool placing = IsPlacingAnnotation(win);
+        int placeCmd = placing ? OrigCommandId(win->annotPlacement.cmdId) : 0;
+        auto setSelected = [](VirtCtrl* w, bool selected) {
+            auto* ib = w ? AsVirtIconButton(w) : nullptr;
+            if (ib && ib->isSelected != selected) {
+                ib->isSelected = selected;
+                ib->Invalidate();
+            }
+        };
+        if (tbv) {
+            MouseMode mouseMode = GetMouseMode();
+            bool selectOn = !placing && (mouseMode == MouseMode::Default || mouseMode == MouseMode::Select);
+            bool handOn = !placing && mouseMode == MouseMode::Hand;
+            setSelected(tbv->selectBtn, selectOn);
+            setSelected(tbv->handBtn, handOn);
+        }
+        for (int i = 0; i < kPdfAnnotationButtonsCount; i++) {
+            const ToolbarButtonInfo& bi = gPdfAnnotationButtons[i];
+            if (!HasToolbarButtonContent(bi)) {
+                continue;
+            }
+            VirtCtrl* w = PdfAnnotationToolbarItemAt(win, i);
+            if (!w) {
+                continue;
+            }
+            bool selected = placing && placeCmd != 0 && OrigCommandId(bi.cmdId) == placeCmd;
+            setSelected(w, selected);
+            if (ToolbarToolButton* tbb = AsToolButton(w)) {
+                // the ink / marker dot follows Annotations.InkColor / MarkerColor
+                Color dot = kColorUnset;
+                if (AnnotPresetColorSetting(bi.cmdId) && CommandUsesPlacementMode(bi.cmdId)) {
+                    dot = AnnotColorForCmd(bi.cmdId);
+                }
+                tbb->SetAccentDot(dot);
+            }
+        }
+    }
+
     if (setButtonsVisibility) {
         // drop a separator that would sit next to another, or at either end
         // (Read Aloud is hidden by default, which would otherwise leave ||)
@@ -586,6 +754,15 @@ static int OverlayToolbarBottomScrollbarOffset() {
 // rectangle (frame-client coords) the overlay toolbar occupies when shown
 static Rect OverlayToolbarRect(MainWindow* win) {
     Rect canvas = ToolbarCanvasRectInFrame(win);
+    if (ToolbarIsVerticalRail(win)) {
+        ToolbarVirt* tb = win->toolbarVirt;
+        int dx = tb && tb->railDx > 0 ? tb->railDx : (ToolbarRowDy(ToolbarIconSize()) + DpiScale(8));
+        int dy = tb && tb->railDy > 0 ? tb->railDy : canvas.dy;
+        dy = std::min(dy, std::max(canvas.dy, 1));
+        int x = canvas.x + DpiScale(6);
+        int y = canvas.y + std::max((canvas.dy - dy) / 2, 0);
+        return {x, y, dx, dy};
+    }
     int natW = ToolbarNaturalWidth(win);
     if (natW <= 0 || natW > canvas.dx) {
         natW = canvas.dx;
@@ -611,6 +788,11 @@ void PositionOverlayToolbar(MainWindow* win) {
     if (!win->isToolbarOverlay || !host) {
         return;
     }
+    EnsureToolbarLayoutMode(win);
+    if (ToolbarIsVerticalRail(win) && (win->pdfAnnotationsToolbarEnabled || IsPlacingAnnotation(win))) {
+        // the rail stays put while the annotation tools are in use
+        win->toolbarOverlayShown = true;
+    }
     Rect r = OverlayToolbarRect(win);
     host->SetPos(r, win->toolbarOverlayShown);
     if (!win->toolbarOverlayShown) {
@@ -622,6 +804,21 @@ void PositionOverlayToolbar(MainWindow* win) {
 static bool OverlayToolbarShouldShowForCursor(MainWindow* win) {
     Point pt = UiCursorScreenPos();
     Point ptFrame = ToolbarScreenToFrame(win, pt);
+
+    if (ToolbarIsVerticalRail(win)) {
+        // in fullscreen the tool rail stays up while Edit PDF is on or a tool
+        // is placing (so switching tools is one click, like PDF Annotator);
+        // otherwise it slides in when the cursor reaches the left edge
+        if (win->pdfAnnotationsToolbarEnabled || IsPlacingAnnotation(win)) {
+            return true;
+        }
+        Rect rail = OverlayToolbarRect(win);
+        Rect cv = ToolbarCanvasRectInFrame(win);
+        int bandDx = std::max(rail.dx + DpiScale(24), DpiScale(56));
+        Rect band(cv.x, cv.y, std::min(bandDx, std::max(cv.dx, 1)), cv.dy);
+        bool inBand = band.Contains(ptFrame);
+        return inBand || ToolbarHost(win)->ContainsScreenPoint(pt);
+    }
 
     Rect tb = OverlayToolbarRect(win);
     // reveal band: spans the full canvas width so the toolbar also appears when
@@ -730,8 +927,11 @@ static void OnToolbarTimer(MainWindow* win, int timerId) {
 }
 
 void ShowOrHideToolbar(MainWindow* win) {
-    bool show = ShouldShowToolbar(win);
-    bool overlay = ShouldOverlayToolbar(win);
+    // entering/leaving fullscreen switches between the horizontal rows and the
+    // left-edge vertical rail
+    EnsureToolbarLayoutMode(win);
+    bool show = ToolbarShouldShow(win);
+    bool overlay = ToolbarShouldOverlay(win);
     if (show == win->isToolbarVisible && overlay == win->isToolbarOverlay) {
         return;
     }
@@ -912,6 +1112,13 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
     }
 }
 
+static ToolbarToolButton* AsToolButton(VirtCtrl* w) {
+    if (!w || !AsVirtIconButton(w)) {
+        return nullptr;
+    }
+    return (ToolbarToolButton*)w;
+}
+
 static void RefreshToolbarIcons(MainWindow* win) {
     ToolbarVirt* tb = win->toolbarVirt;
     if (!tb) {
@@ -948,7 +1155,22 @@ static void RefreshToolbarIcons(MainWindow* win) {
         }
         ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
         ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
+        if (ToolbarToolButton* tbb = AsToolButton(w)) {
+            tbb->pixmapOnAccent = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, kToolAccentIconColor, kToolAccentColor);
+        }
     }
+    auto refreshModeBtn = [&](VirtCtrl* w, const char* icon) {
+        ToolbarToolButton* tbb = AsToolButton(w);
+        if (!tbb || !icon) {
+            return;
+        }
+        ApplyToolbarItemColors(w);
+        tbb->pixmap = GetCachedPixmapForSvg(Str(icon), sz, sz, fg, TbBgColor());
+        tbb->pixmapDisabled = GetCachedPixmapForSvg(Str(icon), sz, sz, dis, TbBgColor());
+        tbb->pixmapOnAccent = GetCachedPixmapForSvg(Str(icon), sz, sz, kToolAccentIconColor, kToolAccentColor);
+    };
+    refreshModeBtn(tb->selectBtn, kIconToolSelect);
+    refreshModeBtn(tb->handBtn, kIconToolHand);
     if (tb->pageLabel) {
         tb->pageLabel->SetColor(kColText, TbTextColor());
     }
@@ -1142,6 +1364,18 @@ static void ShowOcrToolbarMenu(MainWindow* win, Rect bounds) {
 }
 static bool IsAnnotColorCmd(int cmdId);
 
+// a button of the Edit PDF row, or the Select / Hand pair beside the tools
+static bool IsToolbarAnnotRowButton(MainWindow* win, VirtCtrl* w) {
+    ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
+    if (!tb || !w) {
+        return false;
+    }
+    if (w == tb->selectBtn || w == tb->handBtn) {
+        return true;
+    }
+    return VecContains(tb->annotationItems, w);
+}
+
 static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
     VirtCtrl* w = ev->target;
     if (!w || !win) {
@@ -1165,7 +1399,7 @@ static void OnToolbarButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
     if (ev->button != 0) {
         return;
     }
-    if (!w->IsEnabled()) {
+    if (!w->IsEnabled() && !(IsPlacingAnnotation(win) && IsToolbarAnnotRowButton(win, w) && CommandUsesPlacementMode(w->id))) {
         return;
     }
     // a click on the tool that is already active does not restart it: its color
@@ -2768,12 +3002,32 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
 
 static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
 
+// the tools the full screen left-edge rail carries, top to bottom
+static const int kRailToolCmdIds[] = {
+    CmdAnnotationHighlightBrush, CmdInkHighlighter,    CmdCreateAnnotInk,   CmdInkEraser,
+    CmdCreateAnnotText,          CmdCreateAnnotFreeText, CmdCreateAnnotLine,  CmdCreateAnnotSquare,
+    CmdCreateAnnotCircle,        CmdUndo,               CmdRedo,             CmdSaveAnnotations,
+};
+
+static VirtCtrl* MakeRailSeparator() {
+    auto* sep = new VirtCustom();
+    sep->idealSize = {DpiScale(12), DpiScale(8)};
+    sep->SetFlag(vwfNoHitTest, true);
+    return sep;
+}
+
 // (re)build the tree of virtual controls the toolbar is made of, one per button
 static void BuildToolbarLayout(MainWindow* win) {
     PopulateToolbarLayout();
     PopulateCustomToolbarButtons();
 
     ToolbarVirt* tb = win->toolbarVirt;
+    bool vertical = ToolbarIsVerticalRail(win);
+    tb->isVerticalRail = vertical;
+    tb->railDx = 0;
+    tb->railDy = 0;
+    tb->selectBtn = nullptr;
+    tb->handBtn = nullptr;
     VecReset(tb->items);
     VecReset(tb->annotationItems);
     tb->annotationRow = nullptr;
@@ -2786,126 +3040,145 @@ static void BuildToolbarLayout(MainWindow* win) {
     win->pageEdit = nullptr;
     win->chapterEdit = nullptr;
 
+    bool rtl = IsUIRtl();
     int cyPad = ToolbarCyPad();
     int iconPad = DpiScale(6);
+    int iconSz = tb->iconSize;
     tb->rowDy = ToolbarRowDy(tb->iconSize);
     Color fg = TbTextColor();
     Color dis = TbDisabledColor();
 
-    auto* box = new Wrap();
-    box->alignCross = CrossAxisAlign::CrossCenter;
-    box->rtl = IsUIRtl();
-    tb->buttonRow = box;
+    // a PDF Annotator style tool button: accent fill when active, color dot
+    auto makeToolButton = [&](Str svg, int cmdId, Str tip, Str tipKey) -> ToolbarToolButton* {
+        auto* ib = new ToolbarToolButton();
+        ib->padding = {cyPad, iconPad, cyPad, iconPad};
+        ib->pixmap = GetCachedPixmapForSvg(svg, iconSz, iconSz, fg, TbBgColor());
+        ib->pixmapDisabled = GetCachedPixmapForSvg(svg, iconSz, iconSz, dis, TbBgColor());
+        ib->pixmapOnAccent = GetCachedPixmapForSvg(svg, iconSz, iconSz, kToolAccentIconColor, kToolAccentColor);
+        ApplyToolbarItemColors(ib);
+        ib->id = cmdId;
+        if (len(tipKey) > 0) {
+            ib->SetTooltip(ToolbarTipTemp(cmdId, tipKey, true));
+        } else if (len(tip) > 0) {
+            ib->SetTooltip(tip);
+        }
+        if (cmdId != 0) {
+            ib->onClick = MkFunc1(OnToolbarButtonClicked, win);
+        }
+        return ib;
+    };
 
-    int n = TotalButtonsCount();
-    for (int i = 0; i < n; i++) {
-        const ToolbarButtonInfo& bi = GetToolbarButtonInfoByIdx(i);
-        VirtCtrl* w = nullptr;
-        bool noTranslate = i >= gLayoutButtonsCount;
-        if (bi.cmdId == PageInfoId) {
-            // Old toolbar: label HWND was text + kTextPaddingRight + kButtonSpacingX
-            // (10dpi) so "Page:" and "/ N" were not flush against the edit.
-            int pageGap = DpiScale(kTextPaddingRight) + DpiScale(kButtonSpacingX);
-            int smallGap = DpiScale(4);
-            // Mirror the label but keep the whole expression [3350] / 3370 (1 / 21)
-            // left-to-right, even when the toolbar wraps (#6806).
-            auto addLocation = [&](Str title, Edit* edit, VirtText* total) {
-                auto* label = new VirtText(title, tb->platformFont);
-                label->id = PageInfoId;
-                label->SetColor(kColText, fg);
-                total->id = PageInfoId;
-                total->SetColor(kColText, fg);
-                auto* group = new HBox();
-                group->alignCross = CrossAxisAlign::CrossCenter;
-                label->isRtl = box->rtl;
-                label->padding = box->rtl ? Insets{0, smallGap, 0, pageGap} : Insets{0, pageGap, 0, smallGap};
-                total->padding = {0, box->rtl ? 0 : smallGap, 0, pageGap};
-                if (!box->rtl) {
-                    group->AddChild(label);
-                }
-                group->AddChild(edit);
-                group->AddChild(total);
-                if (box->rtl) {
-                    group->AddChild(label);
-                }
-                box->AddChild(group);
-                return label;
-            };
+    Wrap* box = nullptr;
+    if (!vertical) {
+        box = new Wrap();
+        box->alignCross = CrossAxisAlign::CrossCenter;
+        box->rtl = rtl;
+        tb->buttonRow = box;
 
-            win->chapterEdit = ToolbarCreateLocationEdit(win, tb->platformFont, tb->iconSize);
-            tb->chapterTotal = new VirtText(StrL(" "), tb->platformFont);
-            tb->chapterLabel = addLocation(Tr("Chapter:"), win->chapterEdit, tb->chapterTotal);
-            tb->chapterLabel->SetVisibility(Visibility::Collapse);
-            win->chapterEdit->SetVisibility(Visibility::Collapse);
-            tb->chapterTotal->SetVisibility(Visibility::Collapse);
+        int n = TotalButtonsCount();
+        for (int i = 0; i < n; i++) {
+            const ToolbarButtonInfo& bi = GetToolbarButtonInfoByIdx(i);
+            VirtCtrl* w = nullptr;
+            bool noTranslate = i >= gLayoutButtonsCount;
+            if (bi.cmdId == PageInfoId) {
+                // Old toolbar: label HWND was text + kTextPaddingRight + kButtonSpacingX
+                // (10dpi) so "Page:" and "/ N" were not flush against the edit.
+                int pageGap = DpiScale(kTextPaddingRight) + DpiScale(kButtonSpacingX);
+                int smallGap = DpiScale(4);
+                // Mirror the label but keep the whole expression [3350] / 3370 (1 / 21)
+                // left-to-right, even when the toolbar wraps (#6806).
+                auto addLocation = [&](Str title, Edit* edit, VirtText* total) {
+                    auto* label = new VirtText(title, tb->platformFont);
+                    label->id = PageInfoId;
+                    label->SetColor(kColText, fg);
+                    total->id = PageInfoId;
+                    total->SetColor(kColText, fg);
+                    auto* group = new HBox();
+                    group->alignCross = CrossAxisAlign::CrossCenter;
+                    label->isRtl = box->rtl;
+                    label->padding = box->rtl ? Insets{0, smallGap, 0, pageGap} : Insets{0, pageGap, 0, smallGap};
+                    total->padding = {0, box->rtl ? 0 : smallGap, 0, pageGap};
+                    if (!box->rtl) {
+                        group->AddChild(label);
+                    }
+                    group->AddChild(edit);
+                    group->AddChild(total);
+                    if (box->rtl) {
+                        group->AddChild(label);
+                    }
+                    box->AddChild(group);
+                    return label;
+                };
 
-            win->pageEdit = ToolbarCreateLocationEdit(win, tb->platformFont, tb->iconSize);
-            tb->pageTotal = new ToolbarPageTotal(StrL(" "), tb->platformFont);
-            tb->pageLabel = addLocation(Tr("Page:"), win->pageEdit, tb->pageTotal);
-            VecAppend(tb->items, tb->pageLabel);
-            continue;
+                win->chapterEdit = ToolbarCreateLocationEdit(win, tb->platformFont, tb->iconSize);
+                tb->chapterTotal = new VirtText(StrL(" "), tb->platformFont);
+                tb->chapterLabel = addLocation(Tr("Chapter:"), win->chapterEdit, tb->chapterTotal);
+                tb->chapterLabel->SetVisibility(Visibility::Collapse);
+                win->chapterEdit->SetVisibility(Visibility::Collapse);
+                tb->chapterTotal->SetVisibility(Visibility::Collapse);
+
+                win->pageEdit = ToolbarCreateLocationEdit(win, tb->platformFont, tb->iconSize);
+                tb->pageTotal = new ToolbarPageTotal(StrL(" "), tb->platformFont);
+                tb->pageLabel = addLocation(Tr("Page:"), win->pageEdit, tb->pageTotal);
+                VecAppend(tb->items, tb->pageLabel);
+                continue;
+            }
+            if (bi.cmdId == 0 || !HasToolbarButtonContent(bi)) {
+                w = MakeToolbarSeparator(tb->rowDy);
+            } else if (bi.isText && bi.cmdId == CmdZoomCustom && !noTranslate) {
+                auto* b = new ToolbarZoomButton(tb->platformFont, cyPad, iconPad);
+                b->isRtl = box->rtl;
+                b->SetText(ToolbarZoomTextTemp(win));
+                tb->zoomText = b;
+                w = b;
+            } else if (bi.isText) {
+                auto* b = new VirtButton(noTranslate ? bi.toolTip : trans::GetTranslation(bi.toolTip), tb->platformFont);
+                b->isRtl = box->rtl;
+                b->textPadding = {cyPad, iconPad, cyPad, iconPad};
+                w = b;
+            } else {
+                auto* ib = new VirtIconButton();
+                ib->padding = {cyPad, iconPad, cyPad, iconPad};
+                ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
+                Str svg = bi.svgIcon ? bi.svgIcon : Str(bi.icon);
+                ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
+                ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
+                w = ib;
+            }
+            ApplyToolbarItemColors(w);
+            w->id = bi.cmdId;
+            if (bi.toolTip) {
+                bool translate = !noTranslate && (!bi.isText || bi.cmdId == CmdZoomCustom);
+                w->SetTooltip(ToolbarTipTemp(bi.cmdId, bi.toolTip, translate));
+            }
+            if (bi.cmdId != 0 && bi.cmdId != PageInfoId) {
+                w->onClick = MkFunc1(OnToolbarButtonClicked, win);
+            }
+            VecAppend(tb->items, w);
+            box->AddChild(w);
         }
-        if (bi.cmdId == 0 || !HasToolbarButtonContent(bi)) {
-            w = MakeToolbarSeparator(tb->rowDy);
-        } else if (bi.isText && bi.cmdId == CmdZoomCustom && !noTranslate) {
-            auto* b = new ToolbarZoomButton(tb->platformFont, cyPad, iconPad);
-            b->isRtl = box->rtl;
-            b->SetText(ToolbarZoomTextTemp(win));
-            tb->zoomText = b;
-            w = b;
-        } else if (bi.isText) {
-            auto* b = new VirtButton(noTranslate ? bi.toolTip : trans::GetTranslation(bi.toolTip), tb->platformFont);
-            b->isRtl = box->rtl;
-            b->textPadding = {cyPad, iconPad, cyPad, iconPad};
-            w = b;
-        } else {
-            auto* ib = new VirtIconButton();
-            ib->padding = {cyPad, iconPad, cyPad, iconPad};
-            ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
-            Str svg = bi.svgIcon ? bi.svgIcon : Str(bi.icon);
-            ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
-            ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
-            w = ib;
-        }
-        ApplyToolbarItemColors(w);
-        w->id = bi.cmdId;
-        if (bi.toolTip) {
-            bool translate = !noTranslate && (!bi.isText || bi.cmdId == CmdZoomCustom);
-            w->SetTooltip(ToolbarTipTemp(bi.cmdId, bi.toolTip, translate));
-        }
-        if (bi.cmdId != 0 && bi.cmdId != PageInfoId) {
-            w->onClick = MkFunc1(OnToolbarButtonClicked, win);
-        }
-        VecAppend(tb->items, w);
-        box->AddChild(w);
     }
 
-    auto* annotationBox = new HBox();
-    annotationBox->alignMain = MainAxisAlign::MainCenter;
-    annotationBox->alignCross = CrossAxisAlign::CrossCenter;
-    annotationBox->rtl = box->rtl;
+    // Select (the normal pointer) and Hand (pan) right beside the tools: leaving
+    // a tool to scroll or select is one click, no Esc, no menu
+    int selectCmd = MouseModeCmdId(MouseMode::Default);
+    int handCmd = MouseModeCmdId(MouseMode::Hand);
+    tb->selectBtn = makeToolButton(Str(kIconToolSelect), selectCmd, ToolbarTipTemp(selectCmd, Tr("Select"), false), {});
+    tb->handBtn = makeToolButton(Str(kIconToolHand), handCmd, ToolbarTipTemp(handCmd, Tr("Hand (Pan)"), false), {});
+
+    // the Edit PDF buttons, created in gPdfAnnotationButtons order so
+    // tb->annotationItems[i] stays the button for gPdfAnnotationButtons[i]
+    Vec<VirtCtrl*> created;
     for (int pi = 0; pi < kPdfAnnotationButtonsCount; pi++) {
         const ToolbarButtonInfo& bi = gPdfAnnotationButtons[pi];
         VirtCtrl* w = nullptr;
         if (!HasToolbarButtonContent(bi)) {
             w = MakeToolbarSeparator(tb->rowDy);
         } else {
-            auto* ib = new VirtIconButton();
-            ib->padding = {cyPad, iconPad, cyPad, iconPad};
-            ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), tb->iconSize, tb->iconSize, fg, TbBgColor());
-            ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), tb->iconSize, tb->iconSize, dis, TbBgColor());
-            w = ib;
-        }
-        ApplyToolbarItemColors(w);
-        w->id = bi.cmdId;
-        if (bi.toolTip) {
-            w->SetTooltip(ToolbarTipTemp(bi.cmdId, bi.toolTip, true));
-        }
-        if (bi.cmdId != 0) {
-            w->onClick = MkFunc1(OnToolbarButtonClicked, win);
+            w = makeToolButton(Str(bi.icon), bi.cmdId, {}, bi.toolTip);
         }
         VecAppend(tb->annotationItems, w);
-        annotationBox->AddChild(w);
+        VecAppend(created, w);
     }
 
     SetToolbarHoverDropdown(win, CmdSaveAnnotations, MkFunc1(BuildSaveHoverMenu, win));
@@ -2921,13 +3194,86 @@ static void BuildToolbarLayout(MainWindow* win) {
         SetToolbarHoverDropdown(win, cmdId, MkFunc1(BuildAnnotColorsHoverMenu, win));
     }
 
+    int padX = DpiScale(kToolbarRowPadX);
+    if (!vertical) {
+        auto* annotationBox = new HBox();
+        annotationBox->alignMain = MainAxisAlign::MainCenter;
+        annotationBox->alignCross = CrossAxisAlign::CrossCenter;
+        annotationBox->rtl = rtl;
+        annotationBox->AddChild(tb->selectBtn);
+        annotationBox->AddChild(tb->handBtn);
+        annotationBox->AddChild(MakeToolbarSeparator(tb->rowDy));
+        for (VirtCtrl* w : created) {
+            annotationBox->AddChild(w);
+        }
+
+        auto* root = new VBox();
+        root->alignCross = CrossAxisAlign::Stretch;
+        root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
+        tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
+        tb->annotationRow->SetVisibility(Visibility::Collapse);
+        root->AddChild(tb->annotationRow);
+        tb->host->SetLayout(root);
+        return;
+    }
+
+    // --- full screen: the left-edge vertical tool rail ----------------------
+    int railPadY = std::max(DpiScale(4), cyPad - DpiScale(2));
+    tb->selectBtn->padding = {railPadY, iconPad, railPadY, iconPad};
+    tb->handBtn->padding = {railPadY, iconPad, railPadY, iconPad};
+
+    auto* railBox = new VBox();
+    railBox->alignMain = MainAxisAlign::MainCenter;
+    railBox->alignCross = CrossAxisAlign::CrossCenter;
+    railBox->rtl = rtl;
+    railBox->AddChild(tb->selectBtn);
+    railBox->AddChild(tb->handBtn);
+    railBox->AddChild(MakeRailSeparator());
+
+    bool used[64] = {};
+    int nCreated = len(created);
+    int prevPi = -1;
+    for (int cmdId : kRailToolCmdIds) {
+        int pi = -1;
+        for (int i = 0; i < kPdfAnnotationButtonsCount && i < 64; i++) {
+            if (gPdfAnnotationButtons[i].cmdId == cmdId) {
+                pi = i;
+                break;
+            }
+        }
+        if (pi < 0 || pi >= nCreated || used[pi] || !HasToolbarButtonContent(gPdfAnnotationButtons[pi])) {
+            continue;
+        }
+        // group separators like the horizontal row: ink / text / shapes / history
+        bool groupBreak = (cmdId == CmdCreateAnnotText || cmdId == CmdCreateAnnotLine || cmdId == CmdUndo);
+        if (groupBreak && prevPi >= 0) {
+            railBox->AddChild(MakeRailSeparator());
+        }
+        VirtCtrl* w = created[pi];
+        w->padding = {railPadY, iconPad, railPadY, iconPad};
+        used[pi] = true;
+        prevPi = pi;
+        railBox->AddChild(w);
+    }
+
+    // everything not on the rail stays owned and in the tree, but collapsed
+    auto* parked = new VBox();
+    parked->SetVisibility(Visibility::Collapse);
+    for (int i = 0; i < nCreated; i++) {
+        if (i < 64 && used[i]) {
+            continue;
+        }
+        parked->AddChild(created[i]);
+    }
+
     auto* root = new VBox();
     root->alignCross = CrossAxisAlign::Stretch;
-    int padX = DpiScale(kToolbarRowPadX);
-    root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
-    tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
-    tb->annotationRow->SetVisibility(Visibility::Collapse);
-    root->AddChild(tb->annotationRow);
+    root->AddChild(railBox);
+    root->AddChild(parked);
+    // measure the strip before the host window is resized to it
+    Size sz = root->Layout(ExpandInf());
+    tb->railDx = sz.dx;
+    tb->railDy = sz.dy;
     tb->host->SetLayout(root);
 }
 
@@ -2938,13 +3284,18 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
 // the default theme separates the toolbar from the canvas with a hairline.
 // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
 // and reads as a dark strip against the page.
-static void PaintToolbarEdge(MainWindow*, VirtHostPaintEvent* ev) {
+static void PaintToolbarEdge(MainWindow* win, VirtHostPaintEvent* ev) {
     if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
         return;
     }
     Color canvasBg;
     ThemeDocumentColors(canvasBg);
     Rect rc = ev->clientRect;
+    if (ToolbarIsVerticalRail(win)) {
+        // the rail floats on the left edge: hairline down its right side
+        ev->gfx->FillRect({rc.Right() - 1, rc.y, 1, rc.dy}, canvasBg);
+        return;
+    }
     int y = ToolbarAtBottom() ? rc.y : (rc.Bottom() - 1);
     ev->gfx->FillRect({rc.x, y, rc.dx, 1}, canvasBg);
 }
@@ -3274,6 +3625,38 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
     return true;
 }
 
+// While a placement tool is active (Pen, Marker, Eraser, a shape...), a mouse
+// click on a tool button switches to it at once. Doing it here, on the native
+// mouse-down, means the click can not be lost to anything in the click path
+// (a stale capture on the canvas, a button state mid-rebuild, a hover menu):
+// one click = one tool switch, no Esc. The active tool itself is left to the
+// normal click handler so it still opens its color / thickness menu.
+static bool PlacementToolbarPress(MainWindow* win, VirtHostNativeMsg* ev) {
+    if (!IsPlacingAnnotation(win) || ev->msg != WM_LBUTTONDOWN) {
+        return false;
+    }
+    Point pt = {GET_X_LPARAM(ev->lp), GET_Y_LPARAM(ev->lp)};
+    if (win->tabsInTitlebar) {
+        // the same unmapping OnCaptionDrag does: layout bounds are physical-left
+        UnmirrorRtl(win->hwndToolbar, pt);
+    }
+    VirtCtrl* w = ToolbarItemFromPoint(win, pt);
+    if (!w || !IsToolbarAnnotRowButton(win, w) || !w->id || w->id == PageInfoId) {
+        return false;
+    }
+    int cmdId = w->id;
+    if (OrigCommandId(win->annotPlacement.cmdId) == OrigCommandId(cmdId)) {
+        return false; // the active tool: let the normal click open its menu
+    }
+    // the canvas may still hold the mouse from an interrupted drag: give it up
+    CanvasSetCapture(win, false);
+    HideToolbarHoverDropdown(win);
+    ToolbarPostCommand(win, cmdId);
+    ev->didHandle = true;
+    ev->res = 0;
+    return true;
+}
+
 static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
     switch (ev->msg) {
         case WM_COMMAND:
@@ -3285,6 +3668,9 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
         case WM_LBUTTONDBLCLK:
             if (win->tabsInTitlebar) {
                 ev->didHandle = OnCaptionDrag(win, ev);
+            }
+            if (!ev->didHandle) {
+                PlacementToolbarPress(win, ev);
             }
             return;
     }

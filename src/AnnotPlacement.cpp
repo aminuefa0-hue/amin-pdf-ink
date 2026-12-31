@@ -176,6 +176,11 @@ void SetPlacementCursor(MainWindow* win) {
 // what placement asks of the window system; ng has its own
 void PlacementHideHover(MainWindow* win) {
     HideAnnotationHoverOverlay(win);
+    // the canvas must never keep the mouse outside a drag: with it a click on a
+    // toolbar button would land on the page instead of the button
+    if (win && win->hwndCanvas && !win->annotPlacement.mouseDown && GetCapture() == win->hwndCanvas) {
+        ReleaseCapture();
+    }
 }
 
 void PlacementFocusFrame(MainWindow* win) {
@@ -210,19 +215,10 @@ void ReleasePlacementCapture(MainWindow* win) {
     if (!win || !win->annotPlacement.mouseDown) {
         return;
     }
+    // clear the flag first: the capture-lost handler must not take this for a
+    // drag that ended on its own
+    win->annotPlacement.mouseDown = false;
     CanvasSetCapture(win, false);
-}
-
-static void OnPlacementNotifClosed(MainWindow* win, NotificationClosedEvent* ev) {
-    RemoveNotification(ev->wnd);
-    if (!win || !IsPlacingAnnotation(win)) {
-        return;
-    }
-    if (IsPlacingInkAnnotation(win) || IsPlacingPolyLineAnnotation(win)) {
-        FinishAnnotationPlacement(win);
-        return;
-    }
-    CancelAnnotationPlacement(win);
 }
 
 bool CloseAnnotationPlacementHint(MainWindow* win) {
@@ -261,6 +257,10 @@ void StartAnnotationPlacement(MainWindow* win, int cmdId) {
     p.Reset();
     p.kind = kind;
     p.cmdId = cmdId;
+    // a new tool starts with a clean slate: no stale mouse capture on the page
+    if (win->hwndCanvas && GetCapture() == win->hwndCanvas) {
+        ReleaseCapture();
+    }
     p.circle = OrigCommandId(cmdId) == CmdCreateAnnotCircle;
     if (IsPointPlacementKind(kind)) {
         p.pos = HwndGetCursorPos(win->hwndCanvas);
@@ -290,16 +290,10 @@ void StartAnnotationPlacement(MainWindow* win, int cmdId) {
     HideToolbarHoverDropdown(win);
     ToolbarUpdateStateForWindow(win, false);
 
-    NotificationCreateArgs args;
-    args.win = win;
-    args.msg = PlacementNotification(kind, p.circle, cmdId);
-    args.timeoutMs = kNotifNoTimeout;
-    args.groupId = NotifGroupForKind(kind);
-    args.corner = NotifCorner::BottomBar;
-    args.warning = true;
-    args.tab = tab;
-    args.onClosed = MkFunc1(OnPlacementNotifClosed, win);
-    ShowNotification(args);
+    // No bottom hint bar here: a persistent full-width banner had to be laid
+    // out on every tool start/restart and pushed the page up and down on every
+    // pen lift. The active toolbar tool (filled accent) says which tool is on
+    // and Esc ends it, the way PDF Annotator works.
 
     PlacementFocusFrame(win);
     Point pt = HwndGetCursorPos(win->hwndCanvas);
@@ -579,6 +573,89 @@ static void PaintShapePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     gs.DrawEllipse(&pen, start.x - markerHalf, start.y - markerHalf, markerSize, markerSize);
 }
 
+// The pen a stroke is drawn with: the color at its opacity and as wide as the
+// saved stroke will be at this zoom. The Marker (Freehand Highlighter) has its
+// own color and width settings.
+static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplus::Color& strokeColOut) {
+    auto& inkSettings = gSettings->annotations;
+    Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
+    u8 r, g, b;
+    UnpackColor(col, r, g, b);
+    u8 a = GetAlpha(col);
+    // no alpha written out is opaque
+    Gdiplus::Color strokeCol(a == 0 ? 255 : a, r, g, b);
+    strokeColOut = strokeCol;
+    Gdiplus::REAL width = (Gdiplus::REAL)std::max(DpiScale(2), 1);
+    int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
+    if (bw > 0) {
+        width = (Gdiplus::REAL)std::max(1.f, (float)bw * PxPerPagePt(dm, pageNo));
+    }
+    auto* pen = new Gdiplus::Pen(strokeCol, width);
+    pen->SetStartCap(Gdiplus::LineCapRound);
+    pen->SetEndCap(Gdiplus::LineCapRound);
+    // one polyline per stroke: DrawLine per segment stacks round-cap alpha at
+    // every vertex, so a 40% highlighter looks closer to solid while dragging
+    pen->SetLineJoin(Gdiplus::LineJoinRound);
+    return pen;
+}
+
+// page-space ink strokes, screen-polylines per strokeCounts entry
+static void PaintInkStrokes(Gdiplus::Graphics& gs, DisplayModel* dm, int pageNo, Gdiplus::Pen* pen,
+                            Gdiplus::Color dotCol, const Vec<PointF>& points, const Vec<int>& strokeCounts) {
+    // a temp array, not a Vec: Gdiplus::Point isn't trivially copyable
+    Gdiplus::Point* pts = AllocArrayTemp<Gdiplus::Point>(len(points));
+    int pointIdx = 0;
+    for (int count : strokeCounts) {
+        if (count <= 0 || pointIdx >= len(points)) {
+            continue;
+        }
+        int nPts = 0;
+        for (int i = 0; i < count && pointIdx < len(points); i++) {
+            Point pt = dm->CvtToScreen(pageNo, points[pointIdx++]);
+            pts[nPts++] = Gdiplus::Point(pt.x, pt.y);
+        }
+        if (nPts == 0) {
+            continue;
+        }
+        if (nPts == 1) {
+            int dotSize = std::max(DpiScale(3), 2);
+            int dotHalf = dotSize / 2;
+            Gdiplus::SolidBrush brush(dotCol);
+            gs.FillEllipse(&brush, pts[0].X - dotHalf, pts[0].Y - dotHalf, dotSize, dotSize);
+            continue;
+        }
+        gs.DrawLines(pen, pts, nPts);
+    }
+}
+
+// The just-committed strokes, painted over the page until its re-rendered
+// bitmap has them: keeps pen-up from blinking the ink out (see
+// AnnotationPlacementKeepInkVisible).
+static void PaintPendingInk(MainWindow* win, HDC hdc, DisplayModel* dm) {
+    int n = AnnotationPlacementPendingInkCount(win, dm);
+    if (n == 0) {
+        return;
+    }
+    Gdiplus::Graphics gs(hdc);
+    gs.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    for (int i = 0; i < n; i++) {
+        int pageNo = -1;
+        bool highlight = false;
+        Vec<PointF> points;
+        Vec<int> strokeCounts;
+        if (!AnnotationPlacementPendingInkAt(win, dm, i, pageNo, highlight, points, strokeCounts)) {
+            continue;
+        }
+        if (!dm->ValidPageNo(pageNo) || !dm->PageVisible(pageNo) || len(points) == 0) {
+            continue;
+        }
+        Gdiplus::Color dotCol;
+        Gdiplus::Pen* pen = NewInkPen(dm, pageNo, highlight, dotCol);
+        PaintInkStrokes(gs, dm, pageNo, pen, dotCol, points, strokeCounts);
+        delete pen;
+    }
+}
+
 static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     AnnotPlacement& p = win->annotPlacement;
     int pageNo = p.pageNo;
@@ -588,28 +665,9 @@ static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
 
     Gdiplus::Graphics gs(hdc);
     gs.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    // the stroke the ink button's drop-down is set to make: its color at its
-    // opacity, as wide as the saved stroke will be at this zoom. The Marker
-    // (Freehand Highlighter) has its own color and width settings
     bool marker = OrigCommandId(p.cmdId) == CmdInkHighlighter;
-    auto& inkSettings = gSettings->annotations;
-    Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
-    u8 r, g, b;
-    UnpackColor(col, r, g, b);
-    u8 a = GetAlpha(col);
-    // no alpha written out is opaque
-    Gdiplus::Color strokeCol(a == 0 ? 255 : a, r, g, b);
-    Gdiplus::REAL width = (Gdiplus::REAL)std::max(DpiScale(2), 1);
-    int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
-    if (bw > 0) {
-        width = (Gdiplus::REAL)std::max(1.f, (float)bw * PxPerPagePt(dm, pageNo));
-    }
-    Gdiplus::Pen pen(strokeCol, width);
-    pen.SetStartCap(Gdiplus::LineCapRound);
-    pen.SetEndCap(Gdiplus::LineCapRound);
-    // one polyline per stroke: DrawLine per segment stacks round-cap alpha at
-    // every vertex, so a 40% highlighter looks closer to solid while dragging
-    pen.SetLineJoin(Gdiplus::LineJoinRound);
+    Gdiplus::Color dotCol;
+    Gdiplus::Pen* pen = NewInkPen(dm, pageNo, marker, dotCol);
 
     // held still: the shape it will become instead of the stroke
     Vec<Point> outline;
@@ -621,41 +679,26 @@ static void PaintInkPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
             opts[i] = Gdiplus::Point(outline[i].x, outline[i].y);
         }
         if (closed) {
-            gs.DrawPolygon(&pen, opts, n);
+            gs.DrawPolygon(pen, opts, n);
         } else {
-            gs.DrawLines(&pen, opts, n);
+            gs.DrawLines(pen, opts, n);
         }
+        delete pen;
         return;
     }
 
-    // a temp array, not a Vec: Gdiplus::Point isn't trivially copyable
-    Gdiplus::Point* pts = AllocArrayTemp<Gdiplus::Point>(len(p.points));
-    int pointIdx = 0;
-    for (int count : p.strokeCounts) {
-        if (count <= 0 || pointIdx >= len(p.points)) {
-            continue;
-        }
-        int nPts = 0;
-        for (int i = 0; i < count && pointIdx < len(p.points); i++) {
-            Point pt = dm->CvtToScreen(pageNo, p.points[pointIdx++]);
-            pts[nPts++] = Gdiplus::Point(pt.x, pt.y);
-        }
-        if (nPts == 0) {
-            continue;
-        }
-        if (nPts == 1) {
-            int dotSize = std::max(DpiScale(3), 2);
-            int dotHalf = dotSize / 2;
-            Gdiplus::SolidBrush brush(strokeCol);
-            gs.FillEllipse(&brush, pts[0].X - dotHalf, pts[0].Y - dotHalf, dotSize, dotSize);
-            continue;
-        }
-        gs.DrawLines(&pen, pts, nPts);
-    }
+    PaintInkStrokes(gs, dm, pageNo, pen, dotCol, p.points, p.strokeCounts);
+    delete pen;
 }
 
 void PaintAnnotationPlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
-    if (!win || !dm || !IsPlacingAnnotation(win)) {
+    if (!win || !dm) {
+        return;
+    }
+    // pending ink outlives the placement (it clears on the fresh page paint,
+    // whatever tool is on by then)
+    PaintPendingInk(win, hdc, dm);
+    if (!IsPlacingAnnotation(win)) {
         return;
     }
     PaintPointPlacement(win, hdc, dm);

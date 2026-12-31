@@ -56,6 +56,7 @@
 #include "ComparePdf.h"
 #include "SidebarPanel.h"
 #include "AnnotPlacement.h"
+#include "AnnotPlacementCommon.h"
 #include "Menu.h"
 #include "uia/Provider.h"
 #include "SearchAndDDE.h"
@@ -2009,6 +2010,11 @@ static void OnMouseLeftButtonUp(MainWindow* win, int x, int y, WPARAM key) {
     if (AnnotationPlacementOnLeftUp(win, Point{x, y}, key)) {
         return;
     }
+    if (IsPlacingAnnotation(win)) {
+        // a press outside the page (or any up the placement did not claim)
+        // must never leave the canvas holding the mouse
+        CanvasSetCapture(win, false);
+    }
 
     if (win->lastInputWasTouch) {
         DWORD heldMs = (DWORD)GetMessageTime() - win->touchDownTime;
@@ -3391,6 +3397,11 @@ static bool DrawDocument(MainWindow* win, HDC hdc, Rect rcArea, DisplayModel* pr
 
         bool renderOutOfDateCue = false;
         int renderDelay = PaintPageBitmap(hdc, bounds, dm, pageNo, pi, &renderOutOfDateCue);
+        if (renderDelay == 0 && !renderOutOfDateCue) {
+            // the bitmap on screen was rendered after the last edit: it has the
+            // just-committed ink in it, so the pending overlay copy can go
+            AnnotationPlacementPendingInkRendered(win, dm, pageNo);
+        }
         if (renderDelay == 0) {
             shouldPaint = true;
             static bool loggedFirstPage = false;
@@ -5229,6 +5240,12 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
             LaserTrailOnCaptureChanged(win, (HWND)lp);
             ContentEditOnCaptureChanged(win);
             AnnotationPlacementEraseEnd(win);
+            // a drag that lost the mouse mid-stroke (another window took the
+            // capture) has no button-up coming: close it here so the state
+            // never stays "mouse down" with the capture gone
+            if ((HWND)lp != hwnd && (HWND)lp != win->hwndCanvas) {
+                AnnotationPlacementOnCaptureLost(win);
+            }
             return 0;
 
         case WM_LBUTTONDBLCLK:

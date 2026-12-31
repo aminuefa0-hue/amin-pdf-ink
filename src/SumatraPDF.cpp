@@ -8829,8 +8829,10 @@ void EnterFullScreen(MainWindow* win, bool presentation) {
     // will handle the actual showing/hiding of toolbar and tabs.
     // Fullscreen.Toolbar mode (show / hide / overlay); presentation never has a toolbar.
     bool showMenubarInFS = !presentation && gSettings->fullscreen.showMenubar;
-    win->isToolbarVisible = !presentation && ShouldShowToolbar(win);
-    win->isToolbarOverlay = !presentation && ShouldOverlayToolbar(win);
+    win->isToolbarVisible = !presentation && ToolbarShouldShow(win);
+    win->isToolbarOverlay = !presentation && ToolbarShouldOverlay(win);
+    // in fullscreen the toolbar becomes the left-edge vertical tool rail
+    ShowOrHideToolbar(win);
     win->toolbarOverlayShown = false;
     win->tabsCtrl->SetIsVisible(false);
 
@@ -8964,8 +8966,10 @@ void ExitFullScreen(MainWindow* win) {
     if (win->tabsVisible) {
         win->tabsCtrl->SetIsVisible(true);
     }
-    win->isToolbarVisible = ShouldShowToolbar(win);
-    win->isToolbarOverlay = ShouldOverlayToolbar(win);
+    win->isToolbarVisible = ToolbarShouldShow(win);
+    win->isToolbarOverlay = ToolbarShouldOverlay(win);
+    // back to the horizontal rows from the fullscreen vertical rail
+    ShowOrHideToolbar(win);
     win->toolbarOverlayShown = false;
     if (win->isToolbarVisible) {
         ShowWindow(win->hwndToolbar, SW_SHOW);
@@ -13559,12 +13563,33 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
     // Drop the cached page bitmap. SetSelectedAnnotation only ScheduleRepaint
     // (selection handles); without this the new annot is invisible until a
     // later click re-selects it and forces a re-render (issue #6037).
-    MainWindowRerender(win);
+    // A placement commit (in particular every ink stroke on pen-up) changes
+    // only the page it was drawn on: re-render that page alone. Rerendering
+    // the whole window redraws every child (toolbar, frame) and flickers the
+    // page on a slow CPU.
+    bool rerenderedPage = false;
+    if (isAnnotationPlacementCommit && lastCreatedAnnot) {
+        int anPageNo = PageNo(lastCreatedAnnot);
+        if (anPageNo > 0 && tab && tab->AsFixed()) {
+            RerenderTabPage(tab, anPageNo);
+            if (win->hwndSplit && HwndIsVisible(win->hwndSplit)) {
+                HwndInvalidate(win->hwndSplit);
+            }
+            rerenderedPage = true;
+        }
+    }
+    if (!rerenderedPage) {
+        MainWindowRerender(win);
+    }
     ToolbarUpdateStateForWindow(win, true);
 
     // in Edit PDF a new annotation is selected, so it can be moved, resized, or
     // edited from the property row; outside it selection is only a blue border
-    if (win->pdfAnnotationsToolbarEnabled) {
+    // An ink stroke committed by a placement tool goes straight back to
+    // drawing: selecting it would flash the selection frame / edit toolbar
+    // under the pen on every single stroke.
+    bool inkPlacementCommit = isAnnotationPlacementCommit && lastCreatedAnnot->type == AnnotationType::Ink;
+    if (win->pdfAnnotationsToolbarEnabled && !inkPlacementCommit) {
         SetSelectedAnnotation(tab, lastCreatedAnnot);
     }
     // a new free text annotation is a box of placeholder text: put the caret

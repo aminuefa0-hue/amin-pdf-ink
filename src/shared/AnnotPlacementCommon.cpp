@@ -562,6 +562,147 @@ bool AppendInkPoint(MainWindow* win, DisplayModel* dm, Point pt) {
     return true;
 }
 
+// --- pending ink overlay ---------------------------------------------------
+//
+// A stroke is committed to the PDF the moment the pen lifts, but the page
+// bitmap that shows it only comes back from MuPDF a moment later (on a slow
+// CPU with a heavy page, long enough to see). The live preview is cleared by
+// the commit, so without this the stroke blinks out and then pops back in.
+// The just-committed strokes are kept here, in page coordinates, and painted
+// over the page by the placement overlay until the fresh page bitmap has them.
+
+struct PendingInkStroke {
+    MainWindow* win = nullptr;
+    DisplayModel* dm = nullptr;
+    int pageNo = -1;
+    bool highlight = false;
+    Vec<PointF> points;
+    Vec<int> strokeCounts;
+};
+
+static Vec<PendingInkStroke*> gPendingInkStrokes;
+
+static void FreePendingInkStroke(PendingInkStroke* st) {
+    delete st;
+}
+
+void AnnotationPlacementKeepInkVisible(MainWindow* win) {
+    DisplayModel* dm = win ? win->AsFixed() : nullptr;
+    if (!dm) {
+        return;
+    }
+    AnnotPlacement& p = win->annotPlacement;
+    if (p.pageNo < 0 || len(p.points) == 0 || len(p.strokeCounts) == 0) {
+        return;
+    }
+    // one page at a time: drop pending strokes of another page or document
+    for (int i = len(gPendingInkStrokes) - 1; i >= 0; i--) {
+        PendingInkStroke* st = gPendingInkStrokes[i];
+        if (st->win != win) {
+            continue;
+        }
+        if (st->dm != dm || st->pageNo != p.pageNo) {
+            VecRemoveAt(gPendingInkStrokes, i);
+            FreePendingInkStroke(st);
+        }
+    }
+    // bounded: a pen faster than the renderer must not pile up strokes forever
+    constexpr int kMaxPending = 48;
+    int nForWin = 0;
+    for (PendingInkStroke* st : gPendingInkStrokes) {
+        if (st->win == win) {
+            nForWin++;
+        }
+    }
+    if (nForWin >= kMaxPending) {
+        for (int i = 0; i < len(gPendingInkStrokes); i++) {
+            if (gPendingInkStrokes[i]->win == win) {
+                FreePendingInkStroke(gPendingInkStrokes[i]);
+                VecRemoveAt(gPendingInkStrokes, i);
+                break;
+            }
+        }
+    }
+    auto* st = new PendingInkStroke();
+    st->win = win;
+    st->dm = dm;
+    st->pageNo = p.pageNo;
+    st->highlight = OrigCommandId(p.cmdId) == CmdInkHighlighter;
+    st->points = p.points;
+    st->strokeCounts = p.strokeCounts;
+    VecAppend(gPendingInkStrokes, st);
+}
+
+void AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo) {
+    for (int i = len(gPendingInkStrokes) - 1; i >= 0; i--) {
+        PendingInkStroke* st = gPendingInkStrokes[i];
+        if (st->win == win && st->dm == dm && st->pageNo == pageNo) {
+            VecRemoveAt(gPendingInkStrokes, i);
+            FreePendingInkStroke(st);
+        }
+    }
+}
+
+int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm) {
+    int n = 0;
+    for (PendingInkStroke* st : gPendingInkStrokes) {
+        if (st->win == win && st->dm == dm) {
+            n++;
+        }
+    }
+    return n;
+}
+
+bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx, int& pageNo, bool& highlight,
+                                     Vec<PointF>& points, Vec<int>& strokeCounts) {
+    int n = 0;
+    for (PendingInkStroke* st : gPendingInkStrokes) {
+        if (st->win != win || st->dm != dm) {
+            continue;
+        }
+        if (n == idx) {
+            pageNo = st->pageNo;
+            highlight = st->highlight;
+            points = st->points;
+            strokeCounts = st->strokeCounts;
+            return true;
+        }
+        n++;
+    }
+    return false;
+}
+
+// the mouse capture went away mid-stroke: end that stroke like a mouse-up
+bool AnnotationPlacementOnCaptureLost(MainWindow* win) {
+    if (!win) {
+        return false;
+    }
+    AnnotPlacement& p = win->annotPlacement;
+    if (!p.mouseDown) {
+        return false;
+    }
+    switch (p.kind) {
+        case AnnotPlacementKind::Ink: {
+            int cmdId = p.cmdId;
+            p.mouseDown = false;
+            FinishInkAnnotationPlacement(win);
+            StartAnnotationPlacement(win, cmdId);
+            return true;
+        }
+        case AnnotPlacementKind::Eraser:
+            p.mouseDown = false;
+            AnnotationPlacementEraseEnd(win);
+            return true;
+        case AnnotPlacementKind::Shape:
+            p.mouseDown = false;
+            ScheduleRepaint(win, 0);
+            return true;
+        default:
+            break;
+    }
+    return false;
+}
+
 // Removes the ink under pt: strokes not yet committed and those of saved ink
 // annotations. Works with the eraser tool and with a pen's eraser end while
 // the ink tool is on.
@@ -792,9 +933,9 @@ static bool HandleShapeUp(MainWindow* win, Point pt, bool isShift) {
     if (!IsPlacingShapeAnnotation(win) || !win->annotPlacement.mouseDown) {
         return false;
     }
-    PlacementReleaseMouse(win);
     AnnotPlacement& p = win->annotPlacement;
     p.mouseDown = false;
+    PlacementReleaseMouse(win);
     DisplayModel* dm = win->AsFixed();
     int pageNo = dm ? dm->GetPageNoByPoint(pt) : -1;
     if (!dm || pageNo != p.pageNo) {
@@ -995,8 +1136,8 @@ static bool HandleInkUp(MainWindow* win, Point pt) {
     DisplayModel* dm = win->AsFixed();
     int cmdId = p.cmdId;
     if (p.inkShape != 0 && dm && dm->ValidPageNo(p.pageNo)) {
-        PlacementReleaseMouse(win);
         p.mouseDown = false;
+        PlacementReleaseMouse(win);
         CommitInkShape(win, dm);
         // still drawing: the ink tool stays on for the next stroke
         CancelAnnotationPlacement(win);
@@ -1004,8 +1145,11 @@ static bool HandleInkUp(MainWindow* win, Point pt) {
         return true;
     }
     AppendInkPoint(win, dm, pt);
-    PlacementReleaseMouse(win);
+    // the stroke stays painted over the page until the re-rendered page bitmap
+    // has it, so lifting the pen never blinks the ink out
+    AnnotationPlacementKeepInkVisible(win);
     p.mouseDown = false;
+    PlacementReleaseMouse(win);
     // The commit resets placement. Carry the group only across this
     // automatic restart, never across Esc, tool changes or snapped shapes.
     u64 groupId = p.inkGroupId;
@@ -1038,8 +1182,8 @@ static bool HandleEraserUp(MainWindow* win, Point pt) {
         return false;
     }
     AnnotationPlacementEraseMove(win, pt);
-    PlacementReleaseMouse(win);
     win->annotPlacement.mouseDown = false;
+    PlacementReleaseMouse(win);
     AnnotationPlacementEraseEnd(win);
     return true;
 }
@@ -1151,8 +1295,8 @@ bool FinishAnnotationPlacement(MainWindow* win) {
             CancelAnnotationPlacement(win);
             return true;
         }
-        ReleasePlacementCapture(win);
         p.mouseDown = false;
+        ReleasePlacementCapture(win);
         Point pt = dm->CvtToScreen(p.pageNo, VecLast(p.points));
         CommitPlacementCommand(win, pt);
         return true;
@@ -1216,6 +1360,14 @@ bool AnnotationPlacementOnMouseMove(MainWindow* win, Point pt, bool isShift, boo
     SetPlacementCursor(win);
 
     AnnotPlacement& p = win->annotPlacement;
+    // the button went up without us seeing it (the up was lost or another
+    // window took the mouse): finish the drag here instead of waiting forever
+    if (p.mouseDown && !lButtonDown &&
+        (p.kind == AnnotPlacementKind::Ink || p.kind == AnnotPlacementKind::Eraser ||
+         p.kind == AnnotPlacementKind::Shape)) {
+        AnnotationPlacementOnLeftUp(win, pt, isShift);
+        return true;
+    }
     switch (p.kind) {
         case AnnotPlacementKind::Ink:
             if (p.mouseDown && lButtonDown) {
