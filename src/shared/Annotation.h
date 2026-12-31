@@ -207,8 +207,10 @@ Vec<PointF> GetVertices(Annotation*);
 void SetVertices(Annotation*, const Vec<PointF>&);
 bool ToggleInkHighlight(Annotation*);
 void GetInkList(Annotation*, Vec<int>&, Vec<PointF>&);
-bool EraseInkStrokes(Vec<int>&, Vec<PointF>&, PointF, float);
-InkEraseResult EraseAnnotationInk(Annotation*, PointF, float);
+// wholeStroke false: Split (erase only the part under the eraser disk)
+// wholeStroke true: Whole (drop every stroke the disk touches)
+bool EraseInkStrokes(Vec<int>&, Vec<PointF>&, PointF, float, bool wholeStroke = false);
+InkEraseResult EraseAnnotationInk(Annotation*, PointF, float, bool wholeStroke = false);
 
 void SetFreeTextFont(Annotation*, Str family, int style);
 void SetDefaultAppearanceTextSize(Annotation*, int);

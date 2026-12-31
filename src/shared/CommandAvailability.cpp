@@ -413,6 +413,13 @@ static const i32 removeIfAnnotsNotSupported[] = {
     CmdUndo,
     CmdRedo,
     CmdAddComment,
+    // Ctrl+F1..F6 ink favorites start Pen / Marker placement
+    CmdFavPenBlack,
+    CmdFavPenRed,
+    CmdFavPenBlue,
+    CmdFavPenGreen,
+    CmdFavMarkerYellow,
+    CmdFavMarkerGreen,
     0,
 };
 

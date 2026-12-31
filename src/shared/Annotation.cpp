@@ -1893,7 +1893,7 @@ static bool InkStrokeHit(const Vec<PointF>& points, int start, int count, PointF
     return false;
 }
 
-bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, float radius) {
+bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, float radius, bool wholeStroke) {
     int pointCount = 0;
     for (int count : strokeCounts) {
         if (count < 0) {
@@ -1910,6 +1910,7 @@ bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, flo
     // stroke at every segment that crosses the disk, keeping the parts that are
     // left as strokes of their own (0, 1 or 2+). A dot stroke is erased whole
     // when hit; a stroke that had 2+ points does not leave a lone-point stub.
+    // Whole Strokes: a stroke the disk touches is dropped in its entirety.
     float radiusSq = radius * radius;
     // an eraser drag asks on every mouse move, mostly over ink it has already
     // erased: find out cheaply before building the new lists
@@ -1924,6 +1925,34 @@ bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, flo
     }
     if (!anyHit) {
         return false;
+    }
+
+    if (wholeStroke) {
+        Vec<int> keptCounts;
+        Vec<PointF> keptPoints;
+        int start = 0;
+        bool dropped = false;
+        for (int count : strokeCounts) {
+            int strokeStart = start;
+            start += count;
+            if (count <= 0) {
+                continue;
+            }
+            if (InkStrokeHit(points, strokeStart, count, pt, radiusSq)) {
+                dropped = true;
+                continue;
+            }
+            VecAppend(keptCounts, count);
+            for (int k = 0; k < count; k++) {
+                VecAppend(keptPoints, points[strokeStart + k]);
+            }
+        }
+        if (!dropped) {
+            return false;
+        }
+        strokeCounts = keptCounts;
+        points = keptPoints;
+        return true;
     }
 
     Vec<int> newCounts;
@@ -1988,7 +2017,7 @@ bool EraseInkStrokes(Vec<int>& strokeCounts, Vec<PointF>& points, PointF pt, flo
     return true;
 }
 
-InkEraseResult EraseAnnotationInk(Annotation* annot, PointF pt, float radius) {
+InkEraseResult EraseAnnotationInk(Annotation* annot, PointF pt, float radius, bool wholeStroke) {
     if (!AnnotationIsLive(annot) || annot->type != AnnotationType::Ink) {
         return InkEraseResult::None;
     }
@@ -1997,7 +2026,7 @@ InkEraseResult EraseAnnotationInk(Annotation* annot, PointF pt, float radius) {
     Vec<PointF> points;
     GetInkList(annot, strokeCounts, points);
     radius += (float)BorderWidth(annot) / 2.f;
-    if (!EraseInkStrokes(strokeCounts, points, pt, radius)) {
+    if (!EraseInkStrokes(strokeCounts, points, pt, radius, wholeStroke)) {
         return InkEraseResult::None;
     }
     if (len(strokeCounts) == 0) {

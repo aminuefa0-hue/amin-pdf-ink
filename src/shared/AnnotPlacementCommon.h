@@ -11,7 +11,16 @@ extern Kind kNotifInkAnnotationPlacement;
 extern Kind kNotifHighlighterPlacement;
 extern Kind kNotifEraserPlacement;
 // how far from the cursor the eraser reaches, in screen pixels at 96 dpi
+// (the default; the Eraser tool's Tool Properties strip can change it)
 constexpr int kInkEraserRadiusPx = 10;
+constexpr int kInkEraserRadiusMin = 4;
+constexpr int kInkEraserRadiusMax = 24;
+int InkEraserRadiusPx();
+void SetInkEraserRadiusPx(int px);
+// false = Split (default): erase only the part under the eraser disk
+// true = Whole: a stroke the eraser touches is removed entirely
+bool InkEraserWholeStroke();
+void SetInkEraserWholeStroke(bool whole);
 void FreeTextPlacementArgs(int cmdId, AnnotCreateArgs& args);
 int FreeTextFontSize(const AnnotCreateArgs& args);
 float FreeTextPadding(const AnnotCreateArgs& args);
@@ -63,7 +72,7 @@ void AnnotationPlacementKeepInkVisible(MainWindow* win);
 void AnnotationPlacementPendingInkRendered(MainWindow* win, DisplayModel* dm, int pageNo);
 int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm);
 bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx, int& pageNo, bool& highlight,
-                                     Vec<PointF>& points, Vec<int>& strokeCounts);
+                                     Vec<PointF>& points, Vec<int>& strokeCounts, Color& color, int& borderWidth);
 // the mouse capture went away mid-stroke (another window took it, the button
 // up was lost): close the stroke cleanly instead of waiting for an up that
 // may never come. Returns true if there was a drag under way.

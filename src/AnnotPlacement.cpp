@@ -132,8 +132,8 @@ static HCURSOR gCursorEraser = nullptr;
 
 static void SetEraserCursor() {
     static int cursorDx = 0;
-    int dx = (2 * DpiScale(kInkEraserRadiusPx)) + 1;
-    // the dpi of the window's screen can change
+    int dx = (2 * DpiScale(InkEraserRadiusPx())) + 1;
+    // the dpi of the window's screen can change, and so can the eraser size
     if (!gCursorEraser || dx != cursorDx) {
         if (gCursorEraser) {
             DestroyCursor(gCursorEraser);
@@ -573,12 +573,40 @@ static void PaintShapePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
     gs.DrawEllipse(&pen, start.x - markerHalf, start.y - markerHalf, markerSize, markerSize);
 }
 
+// Where a page point sits on screen, in floating-point pixels: the same
+// transform as DisplayModel::CvtToScreen, without its +0.499 bias and rounding
+// to whole pixels. The ink preview is drawn with these so it lies exactly on
+// the stroke MuPDF renders into the page bitmap once the pen lifts.
+static PointF CvtToScreenF(DisplayModel* dm, int pageNo, PointF pt) {
+    PageInfo* pi = dm->GetPageInfo(pageNo);
+    EngineBase* engine = dm->GetEngine();
+    if (!pi || !engine) {
+        Point p = dm->CvtToScreen(pageNo, pt);
+        return {(float)p.x, (float)p.y};
+    }
+    float zoom = pi->zoomReal > 0 ? pi->zoomReal : dm->GetZoomReal(pageNo);
+    if (zoom <= 0) {
+        zoom = 1.f;
+    }
+    int rotation = dm->PageRotation(pageNo);
+    PointF p = engine->Transform(pt, pageNo, zoom, rotation);
+    RectF pageBox = dm->PageMediaBoxForLayout(pageNo);
+    PointF origin = engine->Transform(pageBox, pageNo, zoom, rotation).TL();
+    p.x -= origin.x;
+    p.y -= origin.y;
+    Rect r = pi->pageOnScreen;
+    if (dm->GetMirror()) {
+        p.x = (float)r.dx - p.x;
+    }
+    p.x += (float)r.x;
+    p.y += (float)r.y;
+    return p;
+}
+
 // The pen a stroke is drawn with: the color at its opacity and as wide as the
 // saved stroke will be at this zoom. The Marker (Freehand Highlighter) has its
 // own color and width settings.
-static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplus::Color& strokeColOut) {
-    auto& inkSettings = gSettings->annotations;
-    Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
+static Gdiplus::Pen* NewInkPenEx(float pxPerPt, Color col, int bw, Gdiplus::Color& strokeColOut) {
     u8 r, g, b;
     UnpackColor(col, r, g, b);
     u8 a = GetAlpha(col);
@@ -586,9 +614,8 @@ static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplu
     Gdiplus::Color strokeCol(a == 0 ? 255 : a, r, g, b);
     strokeColOut = strokeCol;
     Gdiplus::REAL width = (Gdiplus::REAL)std::max(DpiScale(2), 1);
-    int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
     if (bw > 0) {
-        width = (Gdiplus::REAL)std::max(1.f, (float)bw * PxPerPagePt(dm, pageNo));
+        width = (Gdiplus::REAL)std::max(1.f, (float)bw * pxPerPt);
     }
     auto* pen = new Gdiplus::Pen(strokeCol, width);
     pen->SetStartCap(Gdiplus::LineCapRound);
@@ -599,11 +626,22 @@ static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplu
     return pen;
 }
 
-// page-space ink strokes, screen-polylines per strokeCounts entry
+static Gdiplus::Pen* NewInkPen(DisplayModel* dm, int pageNo, bool marker, Gdiplus::Color& strokeColOut) {
+    auto& inkSettings = gSettings->annotations;
+    Color col = GetParsedColor(marker ? inkSettings.markerColor : inkSettings.inkColor, kInkDefaultColor);
+    int bw = marker ? inkSettings.markerBorderWidth : inkSettings.inkBorderWidth;
+    return NewInkPenEx(PxPerPagePt(dm, pageNo), col, bw, strokeColOut);
+}
+
+// page-space ink strokes, screen-polylines per strokeCounts entry. Points are
+// placed in floating-point screen pixels, and a one-point stroke (a tap) is a
+// disc as wide as the pen: MuPDF draws a zero-length round-capped line, which
+// is a dot of the line width.
 static void PaintInkStrokes(Gdiplus::Graphics& gs, DisplayModel* dm, int pageNo, Gdiplus::Pen* pen,
                             Gdiplus::Color dotCol, const Vec<PointF>& points, const Vec<int>& strokeCounts) {
-    // a temp array, not a Vec: Gdiplus::Point isn't trivially copyable
-    Gdiplus::Point* pts = AllocArrayTemp<Gdiplus::Point>(len(points));
+    // a temp array, not a Vec: Gdiplus::PointF isn't trivially copyable
+    Gdiplus::PointF* pts = AllocArrayTemp<Gdiplus::PointF>(len(points));
+    Gdiplus::REAL penWidth = pen ? pen->GetWidth() : 1.f;
     int pointIdx = 0;
     for (int count : strokeCounts) {
         if (count <= 0 || pointIdx >= len(points)) {
@@ -611,17 +649,16 @@ static void PaintInkStrokes(Gdiplus::Graphics& gs, DisplayModel* dm, int pageNo,
         }
         int nPts = 0;
         for (int i = 0; i < count && pointIdx < len(points); i++) {
-            Point pt = dm->CvtToScreen(pageNo, points[pointIdx++]);
-            pts[nPts++] = Gdiplus::Point(pt.x, pt.y);
+            PointF pt = CvtToScreenF(dm, pageNo, points[pointIdx++]);
+            pts[nPts++] = Gdiplus::PointF(pt.x, pt.y);
         }
         if (nPts == 0) {
             continue;
         }
         if (nPts == 1) {
-            int dotSize = std::max(DpiScale(3), 2);
-            int dotHalf = dotSize / 2;
+            Gdiplus::REAL d = std::max(penWidth, 1.f);
             Gdiplus::SolidBrush brush(dotCol);
-            gs.FillEllipse(&brush, pts[0].X - dotHalf, pts[0].Y - dotHalf, dotSize, dotSize);
+            gs.FillEllipse(&brush, pts[0].X - (d / 2.f), pts[0].Y - (d / 2.f), d, d);
             continue;
         }
         gs.DrawLines(pen, pts, nPts);
@@ -630,7 +667,8 @@ static void PaintInkStrokes(Gdiplus::Graphics& gs, DisplayModel* dm, int pageNo,
 
 // The just-committed strokes, painted over the page until its re-rendered
 // bitmap has them: keeps pen-up from blinking the ink out (see
-// AnnotationPlacementKeepInkVisible).
+// AnnotationPlacementKeepInkVisible). Each stroke is painted in the exact
+// color and width it was committed with, not the current settings.
 static void PaintPendingInk(MainWindow* win, HDC hdc, DisplayModel* dm) {
     int n = AnnotationPlacementPendingInkCount(win, dm);
     if (n == 0) {
@@ -641,16 +679,19 @@ static void PaintPendingInk(MainWindow* win, HDC hdc, DisplayModel* dm) {
     for (int i = 0; i < n; i++) {
         int pageNo = -1;
         bool highlight = false;
+        Color strokeColor = kInkDefaultColor;
+        int borderWidth = 0;
         Vec<PointF> points;
         Vec<int> strokeCounts;
-        if (!AnnotationPlacementPendingInkAt(win, dm, i, pageNo, highlight, points, strokeCounts)) {
+        if (!AnnotationPlacementPendingInkAt(win, dm, i, pageNo, highlight, points, strokeCounts, strokeColor,
+                                             borderWidth)) {
             continue;
         }
         if (!dm->ValidPageNo(pageNo) || !dm->PageVisible(pageNo) || len(points) == 0) {
             continue;
         }
         Gdiplus::Color dotCol;
-        Gdiplus::Pen* pen = NewInkPen(dm, pageNo, highlight, dotCol);
+        Gdiplus::Pen* pen = NewInkPenEx(PxPerPagePt(dm, pageNo), strokeColor, borderWidth, dotCol);
         PaintInkStrokes(gs, dm, pageNo, pen, dotCol, points, strokeCounts);
         delete pen;
     }

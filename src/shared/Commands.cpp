@@ -521,6 +521,12 @@ const CommandInfo gCommands[] = {
     {CmdPdfPoster, "CmdPdfPoster\0", StrL("Poster Printing...")},
     {CmdStartSlideshow, "CmdStartSlideshow\0", StrL("Start Slideshow...")},
     {CmdTabOverview, "CmdTabOverview\0", StrL("Open Tabs Overview")},
+    {CmdFavPenBlack, "CmdFavPenBlack\0", StrL("Favorite: Black Pen 2 pt (Ctrl+F1)")},
+    {CmdFavPenRed, "CmdFavPenRed\0", StrL("Favorite: Red Pen 2 pt (Ctrl+F2)")},
+    {CmdFavPenBlue, "CmdFavPenBlue\0", StrL("Favorite: Blue Pen 2 pt (Ctrl+F3)")},
+    {CmdFavPenGreen, "CmdFavPenGreen\0", StrL("Favorite: Green Pen 2 pt (Ctrl+F4)")},
+    {CmdFavMarkerYellow, "CmdFavMarkerYellow\0", StrL("Favorite: Yellow Marker 14 pt (Ctrl+F5)")},
+    {CmdFavMarkerGreen, "CmdFavMarkerGreen\0", StrL("Favorite: Green Marker 14 pt (Ctrl+F6)")},
 };
 const int gCommandsCount = dimofi(gCommands);
 

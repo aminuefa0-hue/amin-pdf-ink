@@ -454,10 +454,10 @@ static const FieldInfo gAnnotationsFields[] = {
     {offsetof(Annotations, squareColor), SettingType::Color, (intptr_t)""},
     {offsetof(Annotations, circleColor), SettingType::Color, (intptr_t)""},
     {offsetof(Annotations, polygonColor), SettingType::Color, (intptr_t)""},
-    {offsetof(Annotations, inkColor), SettingType::Color, (intptr_t)"#66ffff00"},
+    {offsetof(Annotations, inkColor), SettingType::Color, (intptr_t)"#000000"},
     {offsetof(Annotations, inkColors), SettingType::String,
      (intptr_t)"#66ffff00 #668bf05d #6699defa #66f199d2 #66e24745"},
-    {offsetof(Annotations, inkBorderWidth), SettingType::Int, 16},
+    {offsetof(Annotations, inkBorderWidth), SettingType::Int, 2},
     {offsetof(Annotations, inkGroupDelay), SettingType::Int, 1000},
     {offsetof(Annotations, stampColor), SettingType::Color, (intptr_t)""},
     {offsetof(Annotations, caretColor), SettingType::Color, (intptr_t)""},
@@ -468,7 +468,7 @@ static const FieldInfo gAnnotationsFields[] = {
     {offsetof(Annotations, signatureImage), SettingType::String, 0},
     {offsetof(Annotations, popupFontSize), SettingType::Int, 0},
     {offsetof(Annotations, markerColor), SettingType::Color, (intptr_t)"#66ffff00"},
-    {offsetof(Annotations, markerBorderWidth), SettingType::Int, 16},
+    {offsetof(Annotations, markerBorderWidth), SettingType::Int, 14},
 };
 static const StructInfo gAnnotationsInfo = {
     sizeof(Annotations),

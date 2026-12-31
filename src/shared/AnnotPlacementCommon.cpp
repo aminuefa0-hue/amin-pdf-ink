@@ -310,11 +310,38 @@ Point SnapLineEndpoint(Point start, Point end) {
 }
 
 // How many screen pixels one PDF point of the page covers at the current zoom.
+//
+// This is the same factor the page bitmap (and so the committed ink annotation
+// drawn into it) is rendered at: DisplayModel::GetZoomReal(). Measuring it with
+// CvtToScreen over a 1-pt step was the "word gets bigger when the pen lifts"
+// bug: CvtToScreen returns whole pixels, so a 1-pt step gives
+// round(zoom) - 1 px at 1.4 px/pt - and the live pen preview was drawn ~30%
+// thinner than the stroke MuPDF rendered on pen-up.
 float PxPerPagePt(DisplayModel* dm, int pageNo) {
+    if (!dm) {
+        return 1.f;
+    }
+    float zoom = 0.f;
+    if (PageInfo* pi = dm->GetPageInfo(pageNo)) {
+        zoom = pi->zoomReal;
+    }
+    if (!(zoom > 0.01f)) {
+        zoom = dm->GetZoomReal(pageNo);
+    }
+    if (zoom > 0.01f) {
+        return zoom;
+    }
+    // no layout zoom yet: measure a long page-space span on both axes, so the
+    // whole-pixel rounding of CvtToScreen is at most 0.005 px/pt, whatever the
+    // page rotation (0/90/180/270) is
+    constexpr float kSpan = 100.f;
     Point p0 = dm->CvtToScreen(pageNo, PointF(0, 0));
-    Point p1 = dm->CvtToScreen(pageNo, PointF(0, 1));
-    float px = (float)(p1.y - p0.y);
-    return px < 0.01f ? 1.f : px;
+    Point p1 = dm->CvtToScreen(pageNo, PointF(kSpan, 0));
+    Point p2 = dm->CvtToScreen(pageNo, PointF(0, kSpan));
+    float ax = (float)(p1.x - p0.x), ay = (float)(p1.y - p0.y);
+    float bx = (float)(p2.x - p0.x), by = (float)(p2.y - p0.y);
+    float px = std::max(hypotf(ax, ay), hypotf(bx, by)) / kSpan;
+    return px > 0.01f ? px : 1.f;
 }
 
 // Screen rect of a preview box anchored at the cursor. The screen -> page ->
@@ -562,6 +589,26 @@ bool AppendInkPoint(MainWindow* win, DisplayModel* dm, Point pt) {
     return true;
 }
 
+//--- eraser runtime options (Eraser's Tool Properties strip) ---------------
+static int gInkEraserRadius = kInkEraserRadiusPx;
+static bool gInkEraserWhole = false;
+
+int InkEraserRadiusPx() {
+    return gInkEraserRadius;
+}
+
+void SetInkEraserRadiusPx(int px) {
+    gInkEraserRadius = limitValue(px, kInkEraserRadiusMin, kInkEraserRadiusMax);
+}
+
+bool InkEraserWholeStroke() {
+    return gInkEraserWhole;
+}
+
+void SetInkEraserWholeStroke(bool whole) {
+    gInkEraserWhole = whole;
+}
+
 // --- pending ink overlay ---------------------------------------------------
 //
 // A stroke is committed to the PDF the moment the pen lifts, but the page
@@ -576,6 +623,10 @@ struct PendingInkStroke {
     DisplayModel* dm = nullptr;
     int pageNo = -1;
     bool highlight = false;
+    // the style the stroke was committed with, kept here so the overlay can
+    // never draw it in a color or width different from the annotation's
+    Color color = kInkDefaultColor;
+    int borderWidth = 0;
     Vec<PointF> points;
     Vec<int> strokeCounts;
 };
@@ -628,6 +679,14 @@ void AnnotationPlacementKeepInkVisible(MainWindow* win) {
     st->dm = dm;
     st->pageNo = p.pageNo;
     st->highlight = OrigCommandId(p.cmdId) == CmdInkHighlighter;
+    // the exact color and width SetAnnotCreateArgs will create the annotation
+    // with on this pen-up; a later click must not restyle the overlay copy
+    {
+        auto& a = gSettings->annotations;
+        ParsedColor* pc = GetParsedColor(st->highlight ? a.markerColor : a.inkColor);
+        st->color = (pc && pc->parsedOk) ? pc->col : kInkDefaultColor;
+        st->borderWidth = st->highlight ? a.markerBorderWidth : a.inkBorderWidth;
+    }
     st->points = p.points;
     st->strokeCounts = p.strokeCounts;
     VecAppend(gPendingInkStrokes, st);
@@ -654,7 +713,7 @@ int AnnotationPlacementPendingInkCount(MainWindow* win, DisplayModel* dm) {
 }
 
 bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx, int& pageNo, bool& highlight,
-                                     Vec<PointF>& points, Vec<int>& strokeCounts) {
+                                     Vec<PointF>& points, Vec<int>& strokeCounts, Color& color, int& borderWidth) {
     int n = 0;
     for (PendingInkStroke* st : gPendingInkStrokes) {
         if (st->win != win || st->dm != dm) {
@@ -663,6 +722,8 @@ bool AnnotationPlacementPendingInkAt(MainWindow* win, DisplayModel* dm, int idx,
         if (n == idx) {
             pageNo = st->pageNo;
             highlight = st->highlight;
+            color = st->color;
+            borderWidth = st->borderWidth;
             points = st->points;
             strokeCounts = st->strokeCounts;
             return true;
@@ -719,11 +780,12 @@ bool AnnotationPlacementEraseAt(MainWindow* win, Point pt) {
     }
 
     PointF pagePt = dm->CvtFromScreen(pt, pageNo);
-    float radius = (float)DpiScale(kInkEraserRadiusPx) / PxPerPagePt(dm, pageNo);
+    float radius = (float)DpiScale(InkEraserRadiusPx()) / PxPerPagePt(dm, pageNo);
+    bool wholeStroke = InkEraserWholeStroke();
     AnnotPlacement& p = win->annotPlacement;
     bool pendingChanged = false;
     if (p.pageNo == pageNo) {
-        pendingChanged = EraseInkStrokes(p.strokeCounts, p.points, pagePt, radius);
+        pendingChanged = EraseInkStrokes(p.strokeCounts, p.points, pagePt, radius, wholeStroke);
         if (len(p.strokeCounts) == 0) {
             p.pageNo = -1;
         }
@@ -743,7 +805,7 @@ bool AnnotationPlacementEraseAt(MainWindow* win, Point pt) {
         if (!area.Contains(pagePt)) {
             continue;
         }
-        InkEraseResult result = EraseAnnotationInk(annot, pagePt, radius);
+        InkEraseResult result = EraseAnnotationInk(annot, pagePt, radius, wholeStroke);
         if (result == InkEraseResult::Empty) {
             DeleteAnnotationFromUI(annot);
             savedChanged = true;
@@ -790,7 +852,7 @@ void AnnotationPlacementEraseMove(MainWindow* win, Point pt) {
     p.pos = pt;
     int dx = pt.x - from.x;
     int dy = pt.y - from.y;
-    int step = std::max(DpiScale(kInkEraserRadiusPx), 1);
+    int step = std::max(DpiScale(InkEraserRadiusPx()), 1);
     int n = std::max((std::max(abs(dx), abs(dy)) + step - 1) / step, 1);
     for (int i = 1; i <= n && p.erasing; i++) {
         AnnotationPlacementEraseAt(win, {from.x + (dx * i / n), from.y + (dy * i / n)});

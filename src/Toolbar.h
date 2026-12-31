@@ -59,6 +59,11 @@ int ToolbarIconSize();
 
 TempStr ToolbarButtonsResultTemp(int* exitCodeOut);
 
+// The six one-click ink Favorites (Ctrl+F1..F6): color + width + tool in one
+// command. Returns the index of the favorite a command id stands for, or -1.
+int ToolbarInkFavoriteIndex(int cmdId);
+bool ToolbarApplyInkFavorite(MainWindow* win, int favIdx);
+
 //--- hover drop-down
 
 // A toolbar button can open a drop-down when the mouse rests on it, after the
@@ -127,6 +132,9 @@ constexpr int kHideOverlayToolbarTimerId = 0x101;
 // the hover drop-down's timers, also on the toolbar's own host
 constexpr int kOpenHoverDropdownTimerId = 0x102;
 constexpr int kCloseHoverDropdownTimerId = 0x103;
+// deferred update of the Tool Properties strip (shown while Pen / Marker /
+// Eraser is active), so the cancel+restart on every pen-up doesn't flip it
+constexpr int kInkToolPropsTimerId = 0x104;
 
 // one row or cell of the drop-down that is up, for the -dbg-control dump
 struct ToolbarHoverItemState {
@@ -156,6 +164,19 @@ struct ToolbarVirt {
     // Select (Mouse Mode: Default) and Hand (Mouse Mode: Hand), beside the tools
     VirtCtrl* selectBtn = nullptr;
     VirtCtrl* handBtn = nullptr;
+    // the contextual Tool Properties strip under the Edit PDF row: one row per
+    // tool (Pen / Marker / Eraser), only the active tool's row is visible, and
+    // the whole strip is collapsed while reading (Select / Hand)
+    ILayout* toolPropsRow = nullptr;
+    ILayout* toolPropsPenRow = nullptr;
+    ILayout* toolPropsMarkerRow = nullptr;
+    ILayout* toolPropsEraserRow = nullptr;
+    ILayout* toolPropsRoot = nullptr; // vertical rail: the tree to re-measure
+    bool toolPropsShown = false;
+    // the strip's buttons (for hit-testing from the toolbar's point lookup)
+    Vec<VirtCtrl*> toolPropBtns;
+    // the six Favorites buttons (Ctrl+F1..F6)
+    Vec<VirtCtrl*> favButtons;
     // fullscreen left-edge vertical rail instead of the two horizontal rows
     bool isVerticalRail = false;
     int railDx = 0;

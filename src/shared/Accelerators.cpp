@@ -802,10 +802,24 @@ static void AddAnnotatorKeyAccelerators(AccelTablesBuilder& b) {
         {'T', CmdCreateAnnotFreeText}, {'U', MouseModeCmdId(MouseMode::Default)},
         {'N', MouseModeCmdId(MouseMode::Hand)},
     };
+    // one-key Favorites: color + width + tool in a single press (Ctrl+F1..F6)
+    const struct {
+        u16 vk;
+        int cmd;
+    } kFavKeys[] = {
+        {VK_F1, CmdFavPenBlack},      {VK_F2, CmdFavPenRed},        {VK_F3, CmdFavPenBlue},
+        {VK_F4, CmdFavPenGreen},      {VK_F5, CmdFavMarkerYellow},  {VK_F6, CmdFavMarkerGreen},
+    };
     for (auto& k : kAnnotatorKeys) {
         if (!k.cmd) {
             continue;
         }
+        Accel accel{};
+        accel.sc = KeyShortcut(kVirt, k.vk);
+        accel.cmd = k.cmd;
+        b.Add(accel);
+    }
+    for (auto& k : kFavKeys) {
         Accel accel{};
         accel.sc = KeyShortcut(kVirt, k.vk);
         accel.cmd = k.cmd;
@@ -821,7 +835,7 @@ void CreateSumatraAcceleratorTable() {
 
     // an upper bound: Add() appends at most one entry per call, and it's called
     // once per built-in and once per custom shortcut
-    int nMax = dimofi(gBuiltInAccelerators) + dimofi(gPlatformAccelerators) + CountCustomShortcuts() + 8;
+    int nMax = dimofi(gBuiltInAccelerators) + dimofi(gPlatformAccelerators) + CountCustomShortcuts() + 16;
 
     AccelTablesBuilder b;
     // accels outlives us in gAccels, so it has to be a real allocation

@@ -150,7 +150,9 @@ constexpr int kAnnotSwatchPad = 5;
 // Annotations.InkBorderWidth is in PDF points, which is about a pixel at 100%
 constexpr int kInkThicknessMin = 1;
 
-constexpr int kInkThicknessMax = 16;
+// the Marker's Tool Properties strip has a 20 pt preset, so the thickness
+// slider must reach it too
+constexpr int kInkThicknessMax = 24;
 
 // which button's color the generic color dialog is editing; a valid onPick
 // instead means it was opened for something that is not a toolbar button

@@ -13112,6 +13112,21 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             RunSetMouseModeCmd(win, cmd);
             break;
 
+        case CmdFavPenBlack:
+        case CmdFavPenRed:
+        case CmdFavPenBlue:
+        case CmdFavPenGreen:
+        case CmdFavMarkerYellow:
+        case CmdFavMarkerGreen: {
+            // Ctrl+F1..F6 (or a click on the Favorites dot): color + width +
+            // tool in one press, no popup, no Esc
+            int fi = ToolbarInkFavoriteIndex(cmdId);
+            if (win && fi >= 0) {
+                ToolbarApplyInkFavorite(win, fi);
+            }
+            return 0;
+        }
+
         case CmdSetToolbarMode:
             RunSetToolbarModeCmd(win, cmd);
             break;

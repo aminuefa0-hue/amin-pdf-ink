@@ -514,8 +514,14 @@ enum {
     CmdPdfPoster = 711,
     CmdStartSlideshow = 712,
     CmdTabOverview = 713,
+    CmdFavPenBlack = 714,
+    CmdFavPenRed = 715,
+    CmdFavPenBlue = 716,
+    CmdFavPenGreen = 717,
+    CmdFavMarkerYellow = 718,
+    CmdFavMarkerGreen = 719,
 
-    CmdLast = 713,
+    CmdLast = 719,
     CmdFirstCustom = CmdLast + 100,
 
     // aliases, at the end to not mess ordering

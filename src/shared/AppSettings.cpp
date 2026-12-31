@@ -923,6 +923,7 @@ bool LoadSettings() {
     Settings* gprefs = nullptr;
     TempStr settingsPath = GetSettingsPathTemp();
     bool settingsMigrated = false;
+    bool migratedOldInkDefaults = false;
     {
         bool usedBackup = false;
         Str prefsData = len(gInMemoryPrefs) > 0 ? gInMemoryPrefs : ReadSettingsFileOrBackup(settingsPath, &usedBackup);
@@ -930,8 +931,33 @@ bool LoadSettings() {
 
         gSettings = NewSettings(prefsData);
         ReportIf(!gSettings);
+        // Sprint 3A: the old defaults were a 16 pt translucent-yellow pen and a
+        // 16 pt marker. Settings files written by those builds carry the pair;
+        // move them to the crisp default pen (2 pt black) and marker (14 pt)
+        // so an existing install doesn't keep the giant pen. A deliberately
+        // changed color or width is left alone.
+        if (gSettings) {
+            auto& an = gSettings->annotations;
+            auto isOldInkColor = [](Str s) {
+                return len(s) == 0 || str::EqI(s, StrL("#66ffff00")) || str::EqI(s, StrL("#6600ffff"));
+            };
+            bool oldPen = an.inkBorderWidth == 16 && isOldInkColor(an.inkColor.s);
+            bool oldMarker = an.markerBorderWidth == 16 && isOldInkColor(an.markerColor.s);
+            if (oldPen) {
+                an.inkBorderWidth = 2;
+                if (len(an.inkColor.s) > 0) {
+                    SetColorText(an.inkColor, StrL("#000000"));
+                }
+            }
+            if (oldMarker) {
+                an.markerBorderWidth = 14;
+            }
+            if (oldPen || oldMarker) {
+                migratedOldInkDefaults = true;
+            }
+        }
         gprefs = gSettings;
-        settingsMigrated = MigrateDocumentColorsFollowThemeSetting(prefsData);
+        settingsMigrated = MigrateDocumentColorsFollowThemeSetting(prefsData) || migratedOldInkDefaults;
         settingsMigrated |= MigrateUiSettings(prefsData, file::Exists(settingsPath));
         settingsMigrated |= MigrateLegacyFileTime(&gSettings->timeOfLastUpdateCheck);
         // the settings file is still empty or cut short: write the restored settings to it
